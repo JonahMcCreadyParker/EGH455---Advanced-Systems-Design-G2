@@ -1,0 +1,21 @@
+# Python generated files
+__pycache__/
+*.pyc
+*.pyo
+
+# Python virtual environments
+.venv/
+venv/
+
+# Environment/secrets files
+.env
+
+# Logs
+*.log
+
+# Editor configuration
+.vscode/
+
+# OS/editor temporary files
+*~
+.DS_Store
