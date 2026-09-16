@@ -22,3 +22,6 @@ venv/
 
 # Generated camera test output
 oak_rgb_test.jpg
+
+# Runtime logs
+logs/
