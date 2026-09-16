@@ -1,69 +1,57 @@
-import depthai as dai
 import cv2
 
 from flask import Flask, Response
+from src.camera.oak_camera import OakCamera
 
+
+# --------------------------------------------------
+# Flask application
+# --------------------------------------------------
 
 app = Flask(__name__)
 
 
 # --------------------------------------------------
-# DepthAI pipeline
+# OAK-D Lite camera
 # --------------------------------------------------
 
-pipeline = dai.Pipeline()
-
-cam_rgb = pipeline.create(dai.node.ColorCamera)
-xout_rgb = pipeline.create(dai.node.XLinkOut)
-
-xout_rgb.setStreamName("rgb")
-
-cam_rgb.setPreviewSize(640, 480)
-cam_rgb.setInterleaved(False)
-
-# Lower than 30 FPS initially to reduce USB/network load
-cam_rgb.setFps(15)
-
-cam_rgb.preview.link(xout_rgb.input)
-
-
-# --------------------------------------------------
-# Start OAK-D Lite
-# --------------------------------------------------
-
-device = dai.Device(pipeline)
-
-rgb_queue = device.getOutputQueue(
-    name="rgb",
-    maxSize=4,
-    blocking=False
+camera = OakCamera(
+    width=640,
+    height=480,
+    fps=15
 )
 
 
 # --------------------------------------------------
-# Video generator
+# MJPEG frame generator
 # --------------------------------------------------
 
 def generate_frames():
+    """
+    Continuously retrieve RGB frames from the OAK-D Lite,
+    encode them as JPEG images, and send them to the browser
+    as an MJPEG stream.
+    """
 
     while True:
 
-        packet = rgb_queue.get()
-        frame = packet.getCvFrame()
+        # Get OpenCV/NumPy frame from reusable camera module
+        frame = camera.get_frame()
 
-        # Convert OpenCV frame into JPEG
+        # Encode frame as JPEG
         success, buffer = cv2.imencode(
             ".jpg",
             frame,
             [cv2.IMWRITE_JPEG_QUALITY, 80]
         )
 
+        # If JPEG encoding fails, skip this frame
         if not success:
             continue
 
         frame_bytes = buffer.tobytes()
 
-        # Send JPEG as part of an MJPEG stream
+        # Send frame using MJPEG format
         yield (
             b"--frame\r\n"
             b"Content-Type: image/jpeg\r\n\r\n"
@@ -73,11 +61,14 @@ def generate_frames():
 
 
 # --------------------------------------------------
-# Web pages
+# Main webpage
 # --------------------------------------------------
 
 @app.route("/")
 def index():
+    """
+    Simple webpage containing the live OAK-D Lite stream.
+    """
 
     return """
     <!DOCTYPE html>
@@ -100,8 +91,15 @@ def index():
     """
 
 
+# --------------------------------------------------
+# Video stream endpoint
+# --------------------------------------------------
+
 @app.route("/video_feed")
 def video_feed():
+    """
+    Provides the MJPEG stream used by the webpage.
+    """
 
     return Response(
         generate_frames(),
@@ -110,15 +108,17 @@ def video_feed():
 
 
 # --------------------------------------------------
-# Run server
+# Start web server
 # --------------------------------------------------
 
 if __name__ == "__main__":
 
     try:
 
-        print("Starting OAK-D Lite web stream...")
+        print("OAK-D Lite initialized.")
+        print("Starting web stream...")
         print("Server running on port 5000.")
+        print("Press Ctrl+C to stop.")
 
         app.run(
             host="127.0.0.1",
@@ -130,4 +130,8 @@ if __name__ == "__main__":
 
     finally:
 
-        device.close()
+        print("\nClosing OAK-D Lite...")
+
+        camera.close()
+
+        print("Camera closed.")
