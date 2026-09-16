@@ -63,3 +63,22 @@ class OakCamera:
         """
 
         self.device.close()
+
+    def get_rgb_calibration(self):
+        """
+        Return the RGB camera intrinsic matrix and distortion coefficients.
+        """
+
+        calibration = self.device.readCalibration()
+
+        camera_matrix = calibration.getCameraIntrinsics(
+            dai.CameraBoardSocket.RGB,
+            self.width,
+            self.height
+        )
+
+        distortion_coefficients = calibration.getDistortionCoefficients(
+            dai.CameraBoardSocket.RGB
+        )
+
+        return camera_matrix, distortion_coefficients
