@@ -19,3 +19,6 @@ venv/
 # OS/editor temporary files
 *~
 .DS_Store
+
+# Generated camera test output
+oak_rgb_test.jpg
