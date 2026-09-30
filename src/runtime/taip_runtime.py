@@ -4,87 +4,47 @@ import time
 
 import cv2
 import numpy as np
+from flask import Flask, Response, jsonify
 
-from flask import (
-    Flask,
-    Response,
-    jsonify
-)
+from src.camera.oak_vision_pipeline import OakVisionPipeline
 
-from src.camera.oak_vision_pipeline import (
-    OakVisionPipeline
-)
+from src.aruco.aruco_detector import ArucoDetector
+from src.aruco.pose_estimator import ArucoPoseEstimator
+from src.aruco.aruco_result import ArucoResult
 
-from src.aruco.aruco_detector import (
-    ArucoDetector
-)
+from src.yolo.yolo_config import YoloConfig
 
-from src.aruco.pose_estimator import (
-    ArucoPoseEstimator
-)
+from src.detection.valve_state_tracker import ValveStateTracker
+from src.detection.detection_manager import DetectionManager
 
-from src.aruco.aruco_result import (
-    ArucoResult
-)
+from src.gauge.gauge_calibration import GaugeCalibration
+from src.gauge.gauge_reading_tracker import GaugeReadingTracker
 
-from src.yolo.yolo_config import (
-    YoloConfig
-)
-
-from src.detection.valve_state_tracker import (
-    ValveStateTracker
-)
-
-from src.detection.detection_manager import (
-    DetectionManager
-)
-
-from src.gauge.gauge_calibration import (
-    GaugeCalibration
-)
-
-from src.gauge.gauge_reading_tracker import (
-    GaugeReadingTracker
-)
-
-from src.logging_utils.valve_event_logger import (
-    ValveEventLogger
-)
-
-from src.interface.taip_web_payload import (
-    TaipWebPayload
-)
+from src.interface.taip_web_payload import TaipWebPayload
 
 
 class TaipRuntime:
     """
-    Production TAIP subsystem runtime.
+    Main runtime application for the Target Acquisition and
+    Image Processing subsystem.
 
-    Responsibilities:
+    This class:
 
-        - Own the OAK-D Lite perception pipeline.
-        - Run YOLO inference on the OAK Myriad X VPU.
-        - Run ArUco detection/pose on the Raspberry Pi.
-        - Maintain stable valve state.
-        - Calculate calibrated gauge pressure.
-        - Maintain central detection state.
-        - Log meaningful valve events.
-        - Provide Web-Vis JSON endpoints.
-        - Provide an MJPEG live video stream.
-        - Provide a health-check endpoint.
+        - owns the OAK-D Lite perception pipeline
+        - performs YOLO inference
+        - performs ArUco detection and pose estimation
+        - maintains stable valve state
+        - calculates pressure-gauge readings
+        - serves Web-Vis JSON
+        - serves annotated live imagery
+        - exposes subsystem health
     """
 
-    # =====================================================
-    # Construction
-    # =====================================================
+    def __init__(self):
 
-    def __init__(
-        self
-    ):
-
-        # -------------------------------------------------
+        # =================================================
         # Project paths
-        # -------------------------------------------------
+        # =================================================
 
         self.project_root = (
             Path(__file__)
@@ -108,9 +68,9 @@ class TaipRuntime:
             / "best.json"
         )
 
-        # -------------------------------------------------
+        # =================================================
         # Camera
-        # -------------------------------------------------
+        # =================================================
 
         self.camera_width = 640
         self.camera_height = 480
@@ -118,23 +78,25 @@ class TaipRuntime:
 
         self.jpeg_quality = 80
 
-        # -------------------------------------------------
+        # =================================================
         # ArUco
-        # -------------------------------------------------
+        # =================================================
 
         self.aruco_dictionary = (
             "DICT_4X4_50"
         )
 
-        self.marker_size_m = 0.200
+        self.marker_size_m = (
+            0.200
+        )
 
         self.aruco_visibility_timeout = (
             0.5
         )
 
-        # -------------------------------------------------
-        # Valve state
-        # -------------------------------------------------
+        # =================================================
+        # Valve
+        # =================================================
 
         self.valve_history_size = 5
 
@@ -150,9 +112,9 @@ class TaipRuntime:
             1.0
         )
 
-        # -------------------------------------------------
-        # Gauge state
-        # -------------------------------------------------
+        # =================================================
+        # Gauge
+        # =================================================
 
         self.gauge_required_frames = 3
 
@@ -168,8 +130,8 @@ class TaipRuntime:
             0.20
         )
 
-        # Leave geometry checks disabled until formal
-        # validation provides defensible limits.
+        # Geometric limits remain disabled until we have
+        # enough validation data to justify them.
 
         self.gauge_min_needle_length_norm = (
             None
@@ -180,7 +142,7 @@ class TaipRuntime:
         )
 
         # -------------------------------------------------
-        # Current experimentally tuned gauge calibration
+        # Current experimentally tuned calibration
         # -------------------------------------------------
 
         self.gauge_calibration = (
@@ -193,38 +155,28 @@ class TaipRuntime:
             )
         )
 
-        # -------------------------------------------------
-        # Logging
-        # -------------------------------------------------
+        # =================================================
+        # Flask / networking
+        # =================================================
 
-        self.valve_log_path = (
-            self.project_root
-            / "logs"
-            / "valve_events.csv"
+        # 0.0.0.0 means that other computers on the LAN
+        # can connect to the Raspberry Pi's TAIP server.
+
+        self.flask_host = (
+            "0.0.0.0"
         )
 
-        self.valve_log_interval_seconds = (
-            1.0
+        self.flask_port = (
+            5000
         )
-
-        # -------------------------------------------------
-        # Flask
-        #
-        # 0.0.0.0 allows other computers on the LAN to
-        # access the TAIP interface.
-        # -------------------------------------------------
-
-        self.flask_host = "0.0.0.0"
-
-        self.flask_port = 5000
 
         self.app = Flask(
             __name__
         )
 
-        # -------------------------------------------------
-        # YOLO model config
-        # -------------------------------------------------
+        # =================================================
+        # YOLO model configuration
+        # =================================================
 
         self.yolo_config = (
             YoloConfig(
@@ -239,9 +191,9 @@ class TaipRuntime:
                 f"{self.blob_path}"
             )
 
-        # -------------------------------------------------
+        # =================================================
         # Valve tracker
-        # -------------------------------------------------
+        # =================================================
 
         self.valve_tracker = (
             ValveStateTracker(
@@ -268,9 +220,9 @@ class TaipRuntime:
             )
         )
 
-        # -------------------------------------------------
+        # =================================================
         # Gauge tracker
-        # -------------------------------------------------
+        # =================================================
 
         self.gauge_tracker = (
             GaugeReadingTracker(
@@ -303,9 +255,9 @@ class TaipRuntime:
             )
         )
 
-        # -------------------------------------------------
-        # Central detection manager
-        # -------------------------------------------------
+        # =================================================
+        # Detection manager
+        # =================================================
 
         self.detection_manager = (
             DetectionManager(
@@ -320,23 +272,9 @@ class TaipRuntime:
             )
         )
 
-        # -------------------------------------------------
-        # Event logger
-        # -------------------------------------------------
-
-        self.valve_event_logger = (
-            ValveEventLogger(
-                file_path=
-                    self.valve_log_path,
-
-                observation_interval_seconds=
-                    self.valve_log_interval_seconds
-            )
-        )
-
-        # -------------------------------------------------
+        # =================================================
         # Runtime state
-        # -------------------------------------------------
+        # =================================================
 
         self.state_lock = (
             threading.Lock()
@@ -356,34 +294,32 @@ class TaipRuntime:
             threading.Event()
         )
 
-        self.processing_thread = None
+        self.processing_thread = (
+            None
+        )
 
-        # -------------------------------------------------
-        # Register Flask routes
-        # -------------------------------------------------
+        # =================================================
+        # Flask routes
+        # =================================================
 
         self._register_routes()
 
     # =====================================================
-    # Flask configuration
+    # Flask routes
     # =====================================================
 
-    def _register_routes(
-        self
-    ):
+    def _register_routes(self):
 
         # -------------------------------------------------
-        # Integration-friendly HTTP headers
-        #
-        # CORS is deliberately permissive because these are
-        # currently read-only interfaces intended for LAN
-        # integration and development.
+        # Response headers
         # -------------------------------------------------
 
         @self.app.after_request
         def add_response_headers(
             response
         ):
+            # Allow browser-based Web-Vis applications on
+            # another machine/port to read this API.
 
             response.headers[
                 "Access-Control-Allow-Origin"
@@ -397,6 +333,8 @@ class TaipRuntime:
                 "Access-Control-Allow-Headers"
             ] = "Content-Type"
 
+            # Live data should not be browser cached.
+
             response.headers[
                 "Cache-Control"
             ] = "no-store"
@@ -404,7 +342,7 @@ class TaipRuntime:
             return response
 
         # -------------------------------------------------
-        # Main integration page
+        # Basic landing page
         # -------------------------------------------------
 
         @self.app.route("/")
@@ -441,18 +379,18 @@ class TaipRuntime:
                 >
 
                 <h2>
-                    Web-Vis Interface
+                    Web-Vis Interfaces
                 </h2>
 
                 <p>
                     <a href="/api/health">
-                        TAIP Health
+                        Health
                     </a>
                 </p>
 
                 <p>
                     <a href="/api/taip">
-                        TAIP Web-Vis JSON
+                        TAIP Live Data
                     </a>
                 </p>
 
@@ -462,25 +400,25 @@ class TaipRuntime:
 
                 <p>
                     <a href="/api/valve">
-                        Valve State
+                        Valve
                     </a>
                 </p>
 
                 <p>
                     <a href="/api/gauge">
-                        Gauge State
+                        Gauge
                     </a>
                 </p>
 
                 <p>
                     <a href="/api/aruco/markers">
-                        ArUco State
+                        ArUco
                     </a>
                 </p>
 
                 <p>
                     <a href="/api/yolo/detections">
-                        Raw YOLO Detections
+                        Raw YOLO
                     </a>
                 </p>
 
@@ -490,7 +428,7 @@ class TaipRuntime:
             """
 
         # -------------------------------------------------
-        # Video stream
+        # Video
         # -------------------------------------------------
 
         @self.app.route(
@@ -508,7 +446,7 @@ class TaipRuntime:
             )
 
         # -------------------------------------------------
-        # Health endpoint
+        # Health
         # -------------------------------------------------
 
         @self.app.route(
@@ -521,7 +459,7 @@ class TaipRuntime:
             )
 
         # -------------------------------------------------
-        # Official Web-Vis endpoint
+        # Official Web-Vis data
         # -------------------------------------------------
 
         @self.app.route(
@@ -540,11 +478,11 @@ class TaipRuntime:
                 .get_state()
             )
 
-            health = (
+            health_state = (
                 self._get_health_state()
             )
 
-            payload = (
+            web_payload = (
                 TaipWebPayload.create(
                     detection_state=
                         internal_state,
@@ -553,18 +491,18 @@ class TaipRuntime:
                         fps,
 
                     system_status=
-                        health[
+                        health_state[
                             "status"
                         ]
                 )
             )
 
             return jsonify(
-                payload
+                web_payload
             )
 
         # -------------------------------------------------
-        # Diagnostic valve endpoint
+        # Diagnostics
         # -------------------------------------------------
 
         @self.app.route(
@@ -577,10 +515,6 @@ class TaipRuntime:
                 .get_valve_state()
             )
 
-        # -------------------------------------------------
-        # Diagnostic gauge endpoint
-        # -------------------------------------------------
-
         @self.app.route(
             "/api/gauge"
         )
@@ -591,10 +525,6 @@ class TaipRuntime:
                 .get_gauge_state()
             )
 
-        # -------------------------------------------------
-        # Diagnostic ArUco endpoint
-        # -------------------------------------------------
-
         @self.app.route(
             "/api/aruco/markers"
         )
@@ -604,10 +534,6 @@ class TaipRuntime:
                 self.detection_manager
                 .get_aruco_state()
             )
-
-        # -------------------------------------------------
-        # Diagnostic raw YOLO endpoint
-        # -------------------------------------------------
 
         @self.app.route(
             "/api/yolo/detections"
@@ -620,12 +546,10 @@ class TaipRuntime:
             )
 
     # =====================================================
-    # Health state
+    # Health
     # =====================================================
 
-    def _get_health_state(
-        self
-    ):
+    def _get_health_state(self):
 
         with self.state_lock:
 
@@ -648,7 +572,9 @@ class TaipRuntime:
 
         if last_frame_time is None:
 
-            frame_age_seconds = None
+            frame_age_seconds = (
+                None
+            )
 
         else:
 
@@ -657,10 +583,6 @@ class TaipRuntime:
                 time.monotonic()
                 - last_frame_time
             )
-
-        # -------------------------------------------------
-        # Determine subsystem health
-        # -------------------------------------------------
 
         if processing_error is not None:
 
@@ -671,8 +593,7 @@ class TaipRuntime:
             status = "starting"
 
         elif (
-            frame_age_seconds
-            is not None
+            frame_age_seconds is not None
             and frame_age_seconds > 2.0
         ):
 
@@ -682,11 +603,6 @@ class TaipRuntime:
 
             status = "ok"
 
-        camera_active = (
-            has_frame
-            and status == "ok"
-        )
-
         return {
             "service":
                 "TAIP",
@@ -695,7 +611,10 @@ class TaipRuntime:
                 status,
 
             "camera_active":
-                camera_active,
+                (
+                    has_frame
+                    and status == "ok"
+                ),
 
             "fps":
                 round(
@@ -741,10 +660,6 @@ class TaipRuntime:
 
             return results
 
-        # -------------------------------------------------
-        # Draw marker outlines / IDs
-        # -------------------------------------------------
-
         annotated = (
             aruco_detector.annotate(
                 frame,
@@ -759,12 +674,9 @@ class TaipRuntime:
                 annotated
             )
 
-        # -------------------------------------------------
-        # Pose estimation
-        # -------------------------------------------------
-
         poses = (
-            pose_estimator.estimate_pose(
+            pose_estimator
+            .estimate_pose(
                 corners
             )
         )
@@ -830,10 +742,6 @@ class TaipRuntime:
                 result
             )
 
-            # ---------------------------------------------
-            # Pose axes
-            # ---------------------------------------------
-
             cv2.drawFrameAxes(
                 frame,
                 pose_estimator.camera_matrix,
@@ -843,10 +751,6 @@ class TaipRuntime:
                 self.marker_size_m
                 * 0.5
             )
-
-            # ---------------------------------------------
-            # Pose text
-            # ---------------------------------------------
 
             marker_points = (
                 np.array(
@@ -953,7 +857,7 @@ class TaipRuntime:
             )
 
     # =====================================================
-    # Status annotation
+    # Status overlay
     # =====================================================
 
     def _annotate_status(
@@ -978,10 +882,7 @@ class TaipRuntime:
 
         cv2.putText(
             frame,
-            (
-                f"YOLO detections: "
-                f"{yolo_count}"
-            ),
+            f"YOLO detections: {yolo_count}",
             (10, 50),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.6,
@@ -991,10 +892,7 @@ class TaipRuntime:
 
         cv2.putText(
             frame,
-            (
-                f"ArUco markers: "
-                f"{aruco_count}"
-            ),
+            f"ArUco markers: {aruco_count}",
             (10, 75),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.6,
@@ -1012,11 +910,7 @@ class TaipRuntime:
 
             valve_text = (
                 f"Valve: "
-                f"{valve_state['state'].upper()} "
-                f"("
-                f"{valve_state['support_count']}/"
-                f"{valve_state['required_confirmations']}"
-                f")"
+                f"{valve_state['state'].upper()}"
             )
 
             if not valve_state[
@@ -1055,27 +949,21 @@ class TaipRuntime:
         # Gauge
         # -------------------------------------------------
 
-        if gauge_state[
-            "gauge_confirmed"
-        ]:
-
-            if gauge_state[
+        if (
+            gauge_state[
+                "gauge_confirmed"
+            ]
+            and gauge_state[
                 "reading_valid"
-            ]:
+            ]
+        ):
 
-                gauge_text = (
-                    f"Gauge: "
-                    f"{gauge_state['pressure_bar']:.2f} bar "
-                    f"| "
-                    f"{gauge_state['needle_angle_deg']:.1f} deg"
-                )
-
-            else:
-
-                gauge_text = (
-                    "Gauge detected - "
-                    "reading unavailable"
-                )
+            gauge_text = (
+                f"Gauge: "
+                f"{gauge_state['pressure_bar']:.2f} bar "
+                f"| "
+                f"{gauge_state['needle_angle_deg']:.1f} deg"
+            )
 
         elif gauge_state[
             "currently_visible"
@@ -1106,12 +994,10 @@ class TaipRuntime:
         )
 
     # =====================================================
-    # Main perception loop
+    # Processing loop
     # =====================================================
 
-    def _processing_loop(
-        self
-    ):
+    def _processing_loop(self):
 
         aruco_detector = (
             ArucoDetector(
@@ -1145,11 +1031,6 @@ class TaipRuntime:
         print(
             f"YOLO labels: "
             f"{self.yolo_config.labels}"
-        )
-
-        print(
-            f"Gauge calibration: "
-            f"{self.gauge_calibration.get_info()}"
         )
 
         print(
@@ -1207,7 +1088,7 @@ class TaipRuntime:
                 )
 
                 print(
-                    "TAIP detection manager ready."
+                    "TAIP runtime ready."
                 )
 
                 print()
@@ -1246,7 +1127,7 @@ class TaipRuntime:
                     )
 
                     # -------------------------------------
-                    # Update central state
+                    # Central state
                     # -------------------------------------
 
                     self.detection_manager.update(
@@ -1275,19 +1156,7 @@ class TaipRuntime:
                     )
 
                     # -------------------------------------
-                    # Event logging
-                    # -------------------------------------
-
-                    self.valve_event_logger.update(
-                        valve_state=
-                            valve_state,
-
-                        current_time=
-                            current_time
-                    )
-
-                    # -------------------------------------
-                    # Video annotation
+                    # Annotation
                     # -------------------------------------
 
                     self._annotate_yolo(
@@ -1343,10 +1212,10 @@ class TaipRuntime:
                     )
 
                     # -------------------------------------
-                    # Browser image
+                    # JPEG
                     # -------------------------------------
 
-                    success, encoded = (
+                    success, encoded_frame = (
                         cv2.imencode(
                             ".jpg",
                             frame,
@@ -1361,7 +1230,8 @@ class TaipRuntime:
                         continue
 
                     jpeg_bytes = (
-                        encoded.tobytes()
+                        encoded_frame
+                        .tobytes()
                     )
 
                     # -------------------------------------
@@ -1408,9 +1278,7 @@ class TaipRuntime:
     # MJPEG
     # =====================================================
 
-    def _generate_mjpeg(
-        self
-    ):
+    def _generate_mjpeg(self):
 
         while not self.stop_event.is_set():
 
@@ -1443,9 +1311,7 @@ class TaipRuntime:
     # Lifecycle
     # =====================================================
 
-    def start_processing(
-        self
-    ):
+    def start_processing(self):
 
         if (
             self.processing_thread
@@ -1470,21 +1336,16 @@ class TaipRuntime:
 
         self.processing_thread.start()
 
-    def stop(
-        self
-    ):
+    def stop(self):
 
         self.stop_event.set()
 
-    def run(
-        self
-    ):
+    def run(self):
 
         self.start_processing()
 
         print(
-            f"TAIP API listening on "
-            f"http://{self.flask_host}:"
+            f"TAIP server starting on port "
             f"{self.flask_port}"
         )
 

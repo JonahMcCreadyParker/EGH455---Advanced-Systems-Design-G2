@@ -6,8 +6,8 @@ class TaipWebPayload:
     Converts detailed internal TAIP state into a stable
     Web-Vis-facing JSON structure.
 
-    Web-Vis should use this interface instead of depending
-    directly on DetectionManager internals.
+    Web-Vis should depend on this interface rather than
+    directly depending on DetectionManager internals.
     """
 
     SCHEMA_VERSION = "1.0"
@@ -152,25 +152,18 @@ class TaipWebPayload:
             }
         }
 
-    # =====================================================
-    # ArUco formatting
-    # =====================================================
-
     @staticmethod
     def _format_aruco_markers(
         aruco_state
     ):
-
         markers = []
 
         for marker in aruco_state.get(
             "markers",
             []
         ):
-
-            # Only publish currently visible markers to the
-            # Web-Vis live-data interface.
-
+            # The public live interface only needs markers
+            # that are currently visible.
             if not marker.get(
                 "currently_visible",
                 False
