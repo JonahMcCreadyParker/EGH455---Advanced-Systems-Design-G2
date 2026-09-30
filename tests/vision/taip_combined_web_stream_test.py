@@ -22,6 +22,9 @@ from src.logging_utils.valve_event_logger import ValveEventLogger
 from src.gauge.gauge_calibration import GaugeCalibration
 from src.gauge.gauge_reading_tracker import GaugeReadingTracker
 
+from src.interface.taip_web_payload import TaipWebPayload
+
+
 
 
 
@@ -1262,15 +1265,65 @@ def api_taip():
 
     with state_lock:
 
+        fps = latest_fps
+
+    internal_state = (
+        detection_manager
+        .get_state()
+    )
+
+    web_payload = (
+        TaipWebPayload.create(
+            detection_state=
+                internal_state,
+
+            fps=fps
+        )
+    )
+
+    return jsonify(
+        web_payload
+    )
+
+
+
+@app.route(
+    "/api/health"
+)
+def api_health():
+
+    with state_lock:
+
+        has_frame = (
+            latest_jpeg
+            is not None
+        )
+
         fps = (
             latest_fps
         )
 
     return jsonify(
-        detection_manager
-        .get_state(
-            fps=fps
-        )
+        {
+            "service":
+                "TAIP",
+
+            "status":
+                (
+                    "ok"
+                    if has_frame
+                    else "starting"
+                ),
+
+            "camera_active":
+                has_frame,
+
+            "fps":
+                round(
+                    float(fps),
+                    2
+                )
+        }
     )
 
 
