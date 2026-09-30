@@ -14,6 +14,10 @@ from src.aruco.aruco_result import ArucoResult
 
 from src.yolo.yolo_config import YoloConfig
 
+from src.detection.valve_state_tracker import ValveStateTracker
+from src.detection.detection_manager import DetectionManager
+
+from src.logging_utils.valve_event_logger import ValveEventLogger
 
 # =========================================================
 # Paths
@@ -37,6 +41,15 @@ CONFIG_PATH = (
     / "best.json"
 )
 
+VALVE_LOG_FILE_PATH = (
+    PROJECT_ROOT
+    / "logs"
+    / "valve_events.csv"
+)
+
+VALVE_LOG_INTERVAL_SECONDS = 1.0
+
+
 
 # =========================================================
 # Camera configuration
@@ -55,9 +68,24 @@ JPEG_QUALITY = 80
 
 ARUCO_DICTIONARY = "DICT_4X4_50"
 
+# Physical marker size:
+# 200 mm x 200 mm
 MARKER_SIZE_M = 0.200
 
 VISIBILITY_TIMEOUT_SECONDS = 0.5
+
+
+# =========================================================
+# Valve state configuration
+# =========================================================
+
+VALVE_HISTORY_SIZE = 5
+
+VALVE_MIN_CONFIRMATIONS = 3
+
+VALVE_VISIBILITY_TIMEOUT_SECONDS = 0.5
+
+VALVE_EVIDENCE_RESET_SECONDS = 1.0
 
 
 # =========================================================
@@ -65,6 +93,7 @@ VISIBILITY_TIMEOUT_SECONDS = 0.5
 # =========================================================
 
 FLASK_HOST = "127.0.0.1"
+
 FLASK_PORT = 5000
 
 
@@ -84,16 +113,63 @@ if not BLOB_PATH.exists():
 
 
 # =========================================================
-# Shared state
+# Valve state tracker
+# =========================================================
+
+valve_tracker = ValveStateTracker(
+    open_class="valve_open",
+    closed_class="valve_closed",
+
+    history_size=VALVE_HISTORY_SIZE,
+
+    min_confirmations=(
+        VALVE_MIN_CONFIRMATIONS
+    ),
+
+    min_confidence=(
+        yolo_config.confidence_threshold
+    ),
+
+    visibility_timeout=(
+        VALVE_VISIBILITY_TIMEOUT_SECONDS
+    ),
+
+    evidence_reset_timeout=(
+        VALVE_EVIDENCE_RESET_SECONDS
+    )
+)
+
+
+# =========================================================
+# Detection manager
+# =========================================================
+
+detection_manager = DetectionManager(
+    valve_tracker=valve_tracker,
+
+    aruco_visibility_timeout=(
+        VISIBILITY_TIMEOUT_SECONDS
+    )
+)
+
+valve_event_logger = ValveEventLogger(
+    file_path=VALVE_LOG_FILE_PATH,
+
+    observation_interval_seconds=(
+        VALVE_LOG_INTERVAL_SECONDS
+    )
+)
+
+
+
+
+# =========================================================
+# Shared web state
 # =========================================================
 
 state_lock = threading.Lock()
 
 latest_jpeg = None
-
-latest_yolo_results = []
-
-tracked_markers = {}
 
 latest_fps = 0.0
 
@@ -101,7 +177,7 @@ stop_event = threading.Event()
 
 
 # =========================================================
-# Flask
+# Flask application
 # =========================================================
 
 app = Flask(__name__)
@@ -116,6 +192,14 @@ def annotate_yolo(
     yolo_results,
     vision_pipeline
 ):
+    """
+    Draw raw YOLO detections onto the original 640x480
+    camera frame.
+
+    The YOLO model receives a 640x640 letterboxed image,
+    so its normalized bounding boxes must first be mapped
+    back onto the original camera-frame coordinates.
+    """
 
     frame_height, frame_width = (
         frame.shape[:2]
@@ -137,6 +221,10 @@ def annotate_yolo(
             )
         )
 
+        # -------------------------------------------------
+        # Bounding box
+        # -------------------------------------------------
+
         cv2.rectangle(
             frame,
             (xmin, ymin),
@@ -144,6 +232,10 @@ def annotate_yolo(
             (255, 255, 255),
             2
         )
+
+        # -------------------------------------------------
+        # Class + confidence
+        # -------------------------------------------------
 
         label_text = (
             f"{result.class_name} "
@@ -176,6 +268,13 @@ def process_aruco(
     aruco_detector,
     pose_estimator
 ):
+    """
+    Detect ArUco markers, estimate their relative pose and
+    annotate the frame.
+
+    Returns:
+        list[ArucoResult]
+    """
 
     corners, ids, _ = (
         aruco_detector.detect(
@@ -185,9 +284,17 @@ def process_aruco(
 
     results = []
 
+    # -----------------------------------------------------
+    # No markers found
+    # -----------------------------------------------------
+
     if ids is None or len(ids) == 0:
 
         return results
+
+    # -----------------------------------------------------
+    # Draw standard ArUco boundaries / IDs
+    # -----------------------------------------------------
 
     annotated = (
         aruco_detector.annotate(
@@ -201,6 +308,10 @@ def process_aruco(
 
         frame[:] = annotated
 
+    # -----------------------------------------------------
+    # Estimate marker poses
+    # -----------------------------------------------------
+
     poses = (
         pose_estimator.estimate_pose(
             corners
@@ -210,6 +321,10 @@ def process_aruco(
     marker_ids = (
         ids.flatten()
     )
+
+    # -----------------------------------------------------
+    # Process each detected marker
+    # -----------------------------------------------------
 
     for (
         marker_id,
@@ -229,6 +344,7 @@ def process_aruco(
         )
 
         rvec = pose["rvec"]
+
         tvec = pose["tvec"]
 
         x_m = float(
@@ -243,6 +359,10 @@ def process_aruco(
             tvec[2][0]
         )
 
+        # -------------------------------------------------
+        # Structured ArUco result
+        # -------------------------------------------------
+
         result = ArucoResult.create(
             marker_id=marker_id,
             x_m=x_m,
@@ -254,9 +374,9 @@ def process_aruco(
             result
         )
 
-        # ---------------------------------------------
-        # Draw coordinate axes
-        # ---------------------------------------------
+        # -------------------------------------------------
+        # Draw marker pose axes
+        # -------------------------------------------------
 
         cv2.drawFrameAxes(
             frame,
@@ -267,9 +387,9 @@ def process_aruco(
             MARKER_SIZE_M * 0.5
         )
 
-        # ---------------------------------------------
-        # Marker position for text
-        # ---------------------------------------------
+        # -------------------------------------------------
+        # Determine location for text
+        # -------------------------------------------------
 
         marker_points = np.array(
             marker_corners,
@@ -289,6 +409,10 @@ def process_aruco(
                 marker_points[0][1]
             )
         )
+
+        # -------------------------------------------------
+        # Pose text
+        # -------------------------------------------------
 
         pose_text = (
             f"ID {marker_id} | "
@@ -314,106 +438,27 @@ def process_aruco(
 
 
 # =========================================================
-# ArUco tracking
-# =========================================================
-
-def update_tracked_markers(
-    aruco_results,
-    current_time
-):
-
-    for result in aruco_results:
-
-        tracked_markers[
-            result.marker_id
-        ] = {
-            "result": result,
-            "last_seen": current_time
-        }
-
-
-def get_aruco_state():
-
-    current_time = (
-        time.monotonic()
-    )
-
-    markers = []
-
-    visible_count = 0
-
-    for marker_id in sorted(
-        tracked_markers.keys()
-    ):
-
-        marker_state = (
-            tracked_markers[
-                marker_id
-            ]
-        )
-
-        result = (
-            marker_state["result"]
-        )
-
-        age_seconds = max(
-            0.0,
-            current_time
-            - marker_state["last_seen"]
-        )
-
-        currently_visible = (
-            age_seconds
-            <= VISIBILITY_TIMEOUT_SECONDS
-        )
-
-        if currently_visible:
-            visible_count += 1
-
-        marker_data = (
-            result.to_dict()
-        )
-
-        marker_data[
-            "currently_visible"
-        ] = currently_visible
-
-        marker_data[
-            "age_seconds"
-        ] = round(
-            age_seconds,
-            3
-        )
-
-        markers.append(
-            marker_data
-        )
-
-    return {
-        "detected":
-            len(markers) > 0,
-
-        "tracked_marker_count":
-            len(markers),
-
-        "currently_visible_count":
-            visible_count,
-
-        "markers":
-            markers
-    }
-
-
-# =========================================================
-# Status overlay
+# Overall status overlay
 # =========================================================
 
 def annotate_status(
     frame,
     fps,
     yolo_count,
-    aruco_count
+    aruco_count,
+    valve_state
 ):
+    """
+    Draw general TAIP status information onto the frame.
+
+    Raw YOLO results are shown separately through the
+    bounding boxes. This function displays the higher-level
+    confirmed valve state produced by ValveStateTracker.
+    """
+
+    # -----------------------------------------------------
+    # FPS
+    # -----------------------------------------------------
 
     cv2.putText(
         frame,
@@ -425,9 +470,16 @@ def annotate_status(
         2
     )
 
+    # -----------------------------------------------------
+    # Raw YOLO detection count
+    # -----------------------------------------------------
+
     cv2.putText(
         frame,
-        f"YOLO detections: {yolo_count}",
+        (
+            f"YOLO detections: "
+            f"{yolo_count}"
+        ),
         (10, 50),
         cv2.FONT_HERSHEY_SIMPLEX,
         0.6,
@@ -435,10 +487,61 @@ def annotate_status(
         2
     )
 
+    # -----------------------------------------------------
+    # ArUco marker count
+    # -----------------------------------------------------
+
     cv2.putText(
         frame,
-        f"ArUco markers: {aruco_count}",
+        (
+            f"ArUco markers: "
+            f"{aruco_count}"
+        ),
         (10, 75),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.6,
+        (255, 255, 255),
+        2
+    )
+
+    # -----------------------------------------------------
+    # Stable valve state
+    # -----------------------------------------------------
+
+    if valve_state["state_confirmed"]:
+
+        valve_text = (
+            f"Valve: "
+            f"{valve_state['state'].upper()} "
+            f"("
+            f"{valve_state['support_count']}/"
+            f"{valve_state['required_confirmations']}"
+            f")"
+        )
+
+        # If the valve is not currently visible, make that
+        # explicit while preserving the last confirmed state.
+
+        if not valve_state["currently_visible"]:
+
+            valve_text += " - not visible"
+
+    elif valve_state["currently_visible"]:
+
+        valve_text = (
+            "Valve: DETECTED - confirming..."
+        )
+
+    else:
+
+        valve_text = (
+            "Valve: not visible"
+        )
+
+    cv2.putText(
+        frame,
+        valve_text,
+        (10, 100),
         cv2.FONT_HERSHEY_SIMPLEX,
         0.6,
         (255, 255, 255),
@@ -447,20 +550,28 @@ def annotate_status(
 
 
 # =========================================================
-# Background processing
+# Background perception processing
 # =========================================================
 
 def processing_loop():
 
     global latest_jpeg
-    global latest_yolo_results
     global latest_fps
+
+    # -----------------------------------------------------
+    # Create ArUco detector
+    # -----------------------------------------------------
 
     aruco_detector = ArucoDetector(
         ARUCO_DICTIONARY
     )
 
+    # -----------------------------------------------------
+    # Startup information
+    # -----------------------------------------------------
+
     print()
+
     print(
         "Starting combined TAIP perception pipeline"
     )
@@ -471,7 +582,13 @@ def processing_loop():
 
     print(
         f"Camera frame: "
-        f"{CAMERA_WIDTH} x {CAMERA_HEIGHT}"
+        f"{CAMERA_WIDTH} x "
+        f"{CAMERA_HEIGHT}"
+    )
+
+    print(
+        f"Camera FPS:   "
+        f"{CAMERA_FPS}"
     )
 
     print(
@@ -486,6 +603,11 @@ def processing_loop():
     )
 
     print(
+        f"YOLO conf:    "
+        f"{yolo_config.confidence_threshold}"
+    )
+
+    print(
         f"ArUco dict:   "
         f"{ARUCO_DICTIONARY}"
     )
@@ -496,12 +618,26 @@ def processing_loop():
     )
 
     print(
+        f"Valve history: "
+        f"{VALVE_HISTORY_SIZE}"
+    )
+
+    print(
+        f"Valve confirm: "
+        f"{VALVE_MIN_CONFIRMATIONS}"
+    )
+
+    print(
         "------------------------------------------"
     )
 
     print()
 
     try:
+
+        # -------------------------------------------------
+        # Start reusable OAK vision pipeline
+        # -------------------------------------------------
 
         with OakVisionPipeline(
             blob_path=BLOB_PATH,
@@ -519,10 +655,18 @@ def processing_loop():
                 "YOLO model loaded onto Myriad X."
             )
 
+            # ---------------------------------------------
+            # Camera calibration
+            # ---------------------------------------------
+
             (
                 camera_matrix,
                 distortion_coefficients
             ) = vision.get_rgb_calibration()
+
+            # ---------------------------------------------
+            # ArUco pose estimator
+            # ---------------------------------------------
 
             pose_estimator = (
                 ArucoPoseEstimator(
@@ -545,7 +689,15 @@ def processing_loop():
                 "ArUco pose estimator ready."
             )
 
+            print(
+                "Detection manager ready."
+            )
+
             print()
+
+            # ---------------------------------------------
+            # FPS timing
+            # ---------------------------------------------
 
             frame_counter = 0
 
@@ -553,10 +705,14 @@ def processing_loop():
                 time.monotonic()
             )
 
+            # =============================================
+            # Main processing loop
+            # =============================================
+
             while not stop_event.is_set():
 
                 # -----------------------------------------
-                # Receive synchronised frame + YOLO result
+                # Receive synchronised RGB + YOLO result
                 # -----------------------------------------
 
                 (
@@ -573,7 +729,7 @@ def processing_loop():
                 )
 
                 # -----------------------------------------
-                # ArUco
+                # ArUco processing on Raspberry Pi
                 # -----------------------------------------
 
                 aruco_results = (
@@ -584,15 +740,50 @@ def processing_loop():
                     )
                 )
 
-                with state_lock:
+                # -----------------------------------------
+                # Update central perception state
+                #
+                # This handles:
+                #   - latest YOLO results
+                #   - valve temporal confirmation
+                #   - ArUco tracking
+                #   - visibility state
+                # -----------------------------------------
 
-                    update_tracked_markers(
+                detection_manager.update(
+                    yolo_results=
+                        yolo_results,
+
+                    aruco_results=
                         aruco_results,
+
+                    current_time=
                         current_time
-                    )
+                )
 
                 # -----------------------------------------
-                # YOLO annotation
+                # Obtain stable valve state
+                # -----------------------------------------
+
+                valve_state = (
+                    detection_manager
+                    .get_valve_state(
+                        current_time
+                    )
+                )
+
+                # -----------------------------------------
+                # Event-oriented valve logging
+                # -----------------------------------------
+
+                valve_event_logger.update(
+                    valve_state=valve_state,
+                    current_time=current_time
+                )
+
+
+                # -----------------------------------------
+                # Draw raw YOLO detections
                 # -----------------------------------------
 
                 annotate_yolo(
@@ -602,7 +793,7 @@ def processing_loop():
                 )
 
                 # -----------------------------------------
-                # FPS
+                # FPS calculation
                 # -----------------------------------------
 
                 frame_counter += 1
@@ -624,18 +815,25 @@ def processing_loop():
                     fps = 0.0
 
                 # -----------------------------------------
-                # General overlay
+                # General TAIP status
                 # -----------------------------------------
 
                 annotate_status(
-                    frame,
-                    fps,
-                    len(yolo_results),
-                    len(aruco_results)
+                    frame=frame,
+                    fps=fps,
+
+                    yolo_count=
+                        len(yolo_results),
+
+                    aruco_count=
+                        len(aruco_results),
+
+                    valve_state=
+                        valve_state
                 )
 
                 # -----------------------------------------
-                # JPEG
+                # Encode browser frame
                 # -----------------------------------------
 
                 success, encoded_frame = (
@@ -657,17 +855,13 @@ def processing_loop():
                 )
 
                 # -----------------------------------------
-                # Shared state
+                # Publish web state
                 # -----------------------------------------
 
                 with state_lock:
 
                     latest_jpeg = (
                         jpeg_bytes
-                    )
-
-                    latest_yolo_results = (
-                        yolo_results
                     )
 
                     latest_fps = (
@@ -677,6 +871,7 @@ def processing_loop():
     except Exception as error:
 
         print()
+
         print(
             "Combined processing thread failed:"
         )
@@ -689,7 +884,7 @@ def processing_loop():
 
 
 # =========================================================
-# Web page
+# Main webpage
 # =========================================================
 
 @app.route("/")
@@ -701,7 +896,16 @@ def index():
     <html>
 
     <head>
-        <title>TAIP Combined Detection</title>
+
+        <title>
+            TAIP Combined Detection
+        </title>
+
+        <meta
+            name="viewport"
+            content="width=device-width, initial-scale=1"
+        >
+
     </head>
 
     <body>
@@ -720,10 +924,19 @@ def index():
             Raspberry Pi 5
         </p>
 
+        <p>
+            Valve state:
+            temporally confirmed from YOLO detections
+        </p>
+
         <img
             src="/video_feed"
             style="max-width: 100%;"
         >
+
+        <h2>
+            JSON Interfaces
+        </h2>
 
         <p>
             <a href="/api/taip">
@@ -732,14 +945,20 @@ def index():
         </p>
 
         <p>
+            <a href="/api/valve">
+                Confirmed Valve State
+            </a>
+        </p>
+
+        <p>
             <a href="/api/yolo/detections">
-                YOLO JSON
+                Raw YOLO Detections
             </a>
         </p>
 
         <p>
             <a href="/api/aruco/markers">
-                ArUco JSON
+                ArUco Marker State
             </a>
         </p>
 
@@ -750,7 +969,7 @@ def index():
 
 
 # =========================================================
-# MJPEG stream
+# MJPEG stream generator
 # =========================================================
 
 def generate_mjpeg():
@@ -758,7 +977,10 @@ def generate_mjpeg():
     while True:
 
         with state_lock:
-            jpeg = latest_jpeg
+
+            jpeg = (
+                latest_jpeg
+            )
 
         if jpeg is None:
 
@@ -775,16 +997,26 @@ def generate_mjpeg():
             + b"\r\n"
         )
 
+        # Prevent Flask from repeatedly sending the same
+        # image as fast as the thread can execute.
+
         time.sleep(
             0.005
         )
 
 
-@app.route("/video_feed")
+# =========================================================
+# Video endpoint
+# =========================================================
+
+@app.route(
+    "/video_feed"
+)
 def video_feed():
 
     return Response(
         generate_mjpeg(),
+
         mimetype=(
             "multipart/x-mixed-replace; "
             "boundary=frame"
@@ -793,7 +1025,7 @@ def video_feed():
 
 
 # =========================================================
-# YOLO API
+# Raw YOLO API
 # =========================================================
 
 @app.route(
@@ -801,25 +1033,24 @@ def video_feed():
 )
 def api_yolo_detections():
 
-    with state_lock:
+    return jsonify(
+        detection_manager
+        .get_yolo_state()
+    )
 
-        results = [
-            result.to_dict()
-            for result
-            in latest_yolo_results
-        ]
+
+# =========================================================
+# Valve API
+# =========================================================
+
+@app.route(
+    "/api/valve"
+)
+def api_valve():
 
     return jsonify(
-        {
-            "detected":
-                len(results) > 0,
-
-            "detection_count":
-                len(results),
-
-            "detections":
-                results
-        }
+        detection_manager
+        .get_valve_state()
     )
 
 
@@ -832,14 +1063,9 @@ def api_yolo_detections():
 )
 def api_aruco_markers():
 
-    with state_lock:
-
-        state = (
-            get_aruco_state()
-        )
-
     return jsonify(
-        state
+        detection_manager
+        .get_aruco_state()
     )
 
 
@@ -854,44 +1080,15 @@ def api_taip():
 
     with state_lock:
 
-        yolo_results = [
-            result.to_dict()
-            for result
-            in latest_yolo_results
-        ]
-
-        aruco_state = (
-            get_aruco_state()
+        fps = (
+            latest_fps
         )
 
-        fps = latest_fps
-
     return jsonify(
-        {
-            "fps":
-                round(
-                    fps,
-                    2
-                ),
-
-            "yolo": {
-                "detected":
-                    len(
-                        yolo_results
-                    ) > 0,
-
-                "detection_count":
-                    len(
-                        yolo_results
-                    ),
-
-                "detections":
-                    yolo_results
-            },
-
-            "aruco":
-                aruco_state
-        }
+        detection_manager
+        .get_state(
+            fps=fps
+        )
     )
 
 
@@ -900,6 +1097,10 @@ def api_taip():
 # =========================================================
 
 if __name__ == "__main__":
+
+    # -----------------------------------------------------
+    # Start perception processing independently of Flask
+    # -----------------------------------------------------
 
     processing_thread = (
         threading.Thread(
@@ -923,6 +1124,7 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
 
         print()
+
         print(
             "Stopping combined TAIP test..."
         )
