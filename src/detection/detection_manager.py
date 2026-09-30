@@ -9,17 +9,25 @@ class DetectionManager:
     Responsibilities:
         - Store latest raw YOLO detections.
         - Maintain stable valve state.
-        - Track latest ArUco results.
-        - Manage ArUco visibility timeout.
-        - Produce JSON-compatible subsystem state.
+        - Maintain confirmed gauge state.
+        - Track ArUco markers.
+        - Manage visibility state.
+        - Produce JSON-compatible TAIP output.
     """
 
     def __init__(
         self,
         valve_tracker,
+        gauge_tracker=None,
         aruco_visibility_timeout=0.5
     ):
-        self.valve_tracker = valve_tracker
+        self.valve_tracker = (
+            valve_tracker
+        )
+
+        self.gauge_tracker = (
+            gauge_tracker
+        )
 
         self.aruco_visibility_timeout = float(
             aruco_visibility_timeout
@@ -43,7 +51,10 @@ class DetectionManager:
     ):
 
         if current_time is None:
-            current_time = time.monotonic()
+
+            current_time = (
+                time.monotonic()
+            )
 
         with self.lock:
 
@@ -52,7 +63,7 @@ class DetectionManager:
             )
 
             # ---------------------------------------------
-            # Valve state
+            # Valve tracking
             # ---------------------------------------------
 
             self.valve_tracker.update(
@@ -61,7 +72,18 @@ class DetectionManager:
             )
 
             # ---------------------------------------------
-            # ArUco state
+            # Gauge tracking
+            # ---------------------------------------------
+
+            if self.gauge_tracker is not None:
+
+                self.gauge_tracker.update(
+                    yolo_results,
+                    current_time
+                )
+
+            # ---------------------------------------------
+            # ArUco tracking
             # ---------------------------------------------
 
             for result in aruco_results:
@@ -69,7 +91,9 @@ class DetectionManager:
                 self.tracked_markers[
                     result.marker_id
                 ] = {
-                    "result": result,
+                    "result":
+                        result,
+
                     "last_seen":
                         current_time
                 }
@@ -78,7 +102,9 @@ class DetectionManager:
     # YOLO state
     # =====================================================
 
-    def get_yolo_state(self):
+    def get_yolo_state(
+        self
+    ):
 
         with self.lock:
 
@@ -109,12 +135,48 @@ class DetectionManager:
     ):
 
         if current_time is None:
-            current_time = time.monotonic()
+
+            current_time = (
+                time.monotonic()
+            )
 
         with self.lock:
 
             return (
                 self.valve_tracker
+                .get_state(
+                    current_time
+                )
+            )
+
+    # =====================================================
+    # Gauge state
+    # =====================================================
+
+    def get_gauge_state(
+        self,
+        current_time=None
+    ):
+
+        if current_time is None:
+
+            current_time = (
+                time.monotonic()
+            )
+
+        with self.lock:
+
+            if self.gauge_tracker is None:
+
+                return {
+                    "available": False,
+                    "currently_visible": False,
+                    "reading_valid": False,
+                    "pressure_bar": None
+                }
+
+            return (
+                self.gauge_tracker
                 .get_state(
                     current_time
                 )
@@ -130,7 +192,10 @@ class DetectionManager:
     ):
 
         if current_time is None:
-            current_time = time.monotonic()
+
+            current_time = (
+                time.monotonic()
+            )
 
         with self.lock:
 
@@ -149,7 +214,9 @@ class DetectionManager:
                 )
 
                 result = (
-                    marker_state["result"]
+                    marker_state[
+                        "result"
+                    ]
                 )
 
                 age_seconds = max(
@@ -166,6 +233,7 @@ class DetectionManager:
                 )
 
                 if currently_visible:
+
                     visible_count += 1
 
                 marker_data = (
@@ -212,30 +280,41 @@ class DetectionManager:
     ):
 
         if current_time is None:
-            current_time = time.monotonic()
+
+            current_time = (
+                time.monotonic()
+            )
 
         with self.lock:
 
             state = {
-                "yolo":
-                    self.get_yolo_state(),
-
                 "valve":
                     self.get_valve_state(
+                        current_time
+                    ),
+
+                "gauge":
+                    self.get_gauge_state(
                         current_time
                     ),
 
                 "aruco":
                     self.get_aruco_state(
                         current_time
-                    )
+                    ),
+
+                "yolo":
+                    self.get_yolo_state()
             }
 
             if fps is not None:
 
-                state["fps"] = round(
-                    float(fps),
-                    2
-                )
+                state["system"] = {
+                    "fps":
+                        round(
+                            float(fps),
+                            2
+                        )
+                }
 
             return state

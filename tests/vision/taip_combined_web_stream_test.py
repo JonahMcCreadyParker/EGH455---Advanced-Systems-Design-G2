@@ -19,6 +19,12 @@ from src.detection.detection_manager import DetectionManager
 
 from src.logging_utils.valve_event_logger import ValveEventLogger
 
+from src.gauge.gauge_calibration import GaugeCalibration
+from src.gauge.gauge_reading_tracker import GaugeReadingTracker
+
+
+
+
 # =========================================================
 # Paths
 # =========================================================
@@ -87,6 +93,8 @@ VALVE_VISIBILITY_TIMEOUT_SECONDS = 0.5
 
 VALVE_EVIDENCE_RESET_SECONDS = 1.0
 
+VALVE_MIN_CONFIDENCE = 0.50
+
 
 # =========================================================
 # Flask configuration
@@ -113,6 +121,62 @@ if not BLOB_PATH.exists():
 
 
 # =========================================================
+# Gauge configuration
+# =========================================================
+
+GAUGE_REQUIRED_CONSECUTIVE_FRAMES = 3
+
+GAUGE_VISIBILITY_TIMEOUT_SECONDS = 0.5
+
+GAUGE_CENTRE_MIN_CONFIDENCE = 0.30
+
+GAUGE_TIP_MIN_CONFIDENCE = 0.20
+
+GAUGE_MIN_NEEDLE_LENGTH_NORM = None
+
+GAUGE_MAX_NEEDLE_LENGTH_NORM = None
+
+# ---------------------------------------------------------
+# Geometric plausibility limits
+#
+# Leave disabled until representative real measurements
+# have been collected.
+# ---------------------------------------------------------
+
+GAUGE_MIN_NEEDLE_LENGTH_NORM = None
+
+GAUGE_MAX_NEEDLE_LENGTH_NORM = None
+
+
+# ---------------------------------------------------------
+# Gauge calibration
+#
+# IMPORTANT:
+# We have NOT yet measured the physical gauge's angle-to-
+# pressure relationship, so pressure conversion is not
+# enabled yet.
+#
+# Once measured, this becomes:
+#
+# gauge_calibration = GaugeCalibration(
+#     start_angle_deg=...,
+#     end_angle_deg=...,
+#     min_pressure_bar=...,
+#     max_pressure_bar=...,
+#     direction="cw"  # or "ccw"
+# )
+# ---------------------------------------------------------
+
+gauge_calibration = GaugeCalibration(
+    calibration_points=[
+        (174.0, 2.0),
+        (158.0, 3.0),
+        (115.0, 4.0)
+    ]
+)
+
+
+# =========================================================
 # Valve state tracker
 # =========================================================
 
@@ -127,7 +191,7 @@ valve_tracker = ValveStateTracker(
     ),
 
     min_confidence=(
-        yolo_config.confidence_threshold
+        VALVE_MIN_CONFIDENCE
     ),
 
     visibility_timeout=(
@@ -140,12 +204,48 @@ valve_tracker = ValveStateTracker(
 )
 
 
+gauge_tracker = GaugeReadingTracker(
+    centre_class="centre",
+    tip_class="tip",
+
+    required_consecutive_frames=(
+        GAUGE_REQUIRED_CONSECUTIVE_FRAMES
+    ),
+
+    centre_min_confidence=(
+        GAUGE_CENTRE_MIN_CONFIDENCE
+    ),
+
+    tip_min_confidence=(
+        GAUGE_TIP_MIN_CONFIDENCE
+    ),
+
+    visibility_timeout=(
+        GAUGE_VISIBILITY_TIMEOUT_SECONDS
+    ),
+
+    calibration=(
+        gauge_calibration
+    ),
+
+    min_needle_length_norm=(
+        GAUGE_MIN_NEEDLE_LENGTH_NORM
+    ),
+
+    max_needle_length_norm=(
+        GAUGE_MAX_NEEDLE_LENGTH_NORM
+    )
+)
+
+
 # =========================================================
 # Detection manager
 # =========================================================
 
 detection_manager = DetectionManager(
     valve_tracker=valve_tracker,
+
+    gauge_tracker=gauge_tracker,
 
     aruco_visibility_timeout=(
         VISIBILITY_TIMEOUT_SECONDS
@@ -446,7 +546,8 @@ def annotate_status(
     fps,
     yolo_count,
     aruco_count,
-    valve_state
+    valve_state,
+    gauge_state
 ):
     """
     Draw general TAIP status information onto the frame.
@@ -772,6 +873,15 @@ def processing_loop():
                     )
                 )
 
+
+                gauge_state = (
+                    detection_manager
+                    .get_gauge_state(
+                        current_time
+                    )
+                )
+
+                
                 # -----------------------------------------
                 # Event-oriented valve logging
                 # -----------------------------------------
@@ -829,8 +939,64 @@ def processing_loop():
                         len(aruco_results),
 
                     valve_state=
-                        valve_state
+                        valve_state,
+
+                    gauge_state=
+                        gauge_state
                 )
+
+
+
+                # -----------------------------------------------------
+                # Gauge status
+                # -----------------------------------------------------
+
+                if gauge_state["gauge_confirmed"]:
+
+                    if gauge_state["reading_valid"]:
+
+                        gauge_text = (
+                            f"Gauge: "
+                            f"{gauge_state['pressure_bar']:.2f} bar "
+                            f"| "
+                            f"{gauge_state['needle_angle_deg']:.1f} deg"
+                        )
+
+                    else:
+
+                        gauge_text = (
+                            f"Gauge angle: "
+                            f"{gauge_state['needle_angle_deg']:.1f} deg "
+                            f"- calibration required"
+                        )
+
+                elif gauge_state["currently_visible"]:
+
+                    gauge_text = (
+                        f"Gauge: DETECTED - confirming "
+                        f"("
+                        f"{gauge_state['consecutive_valid_frames']}/"
+                        f"{gauge_state['required_consecutive_frames']}"
+                        f")"
+                    )
+
+                else:
+
+                    gauge_text = (
+                        "Gauge: not visible"
+                    )
+
+                cv2.putText(
+                    frame,
+                    gauge_text,
+                    (10, 125),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.55,
+                    (255, 255, 255),
+                    2
+                )
+
+
 
                 # -----------------------------------------
                 # Encode browser frame
@@ -951,6 +1117,12 @@ def index():
         </p>
 
         <p>
+            <a href="/api/gauge">
+                Gauge Reading State
+            </a>
+        </p>
+
+        <p>
             <a href="/api/yolo/detections">
                 Raw YOLO Detections
             </a>
@@ -1053,6 +1225,16 @@ def api_valve():
         .get_valve_state()
     )
 
+
+@app.route(
+    "/api/gauge"
+)
+def api_gauge():
+
+    return jsonify(
+        detection_manager
+        .get_gauge_state()
+    )
 
 # =========================================================
 # ArUco API
