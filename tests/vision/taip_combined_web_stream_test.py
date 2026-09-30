@@ -3,16 +3,16 @@ import threading
 import time
 
 import cv2
-import depthai as dai
 import numpy as np
 from flask import Flask, Response, jsonify
+
+from src.camera.oak_vision_pipeline import OakVisionPipeline
 
 from src.aruco.aruco_detector import ArucoDetector
 from src.aruco.pose_estimator import ArucoPoseEstimator
 from src.aruco.aruco_result import ArucoResult
 
 from src.yolo.yolo_config import YoloConfig
-from src.yolo.yolo_result import YoloResult
 
 
 # =========================================================
@@ -21,7 +21,11 @@ from src.yolo.yolo_result import YoloResult
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
-MODEL_DIR = PROJECT_ROOT / "models" / "valve_yolov8n"
+MODEL_DIR = (
+    PROJECT_ROOT
+    / "models"
+    / "valve_yolov8n"
+)
 
 BLOB_PATH = (
     MODEL_DIR
@@ -51,7 +55,6 @@ JPEG_QUALITY = 80
 
 ARUCO_DICTIONARY = "DICT_4X4_50"
 
-# Physical marker dimension = 200 mm
 MARKER_SIZE_M = 0.200
 
 VISIBILITY_TIMEOUT_SECONDS = 0.5
@@ -66,19 +69,22 @@ FLASK_PORT = 5000
 
 
 # =========================================================
-# Load YOLO configuration
+# YOLO configuration
 # =========================================================
 
-yolo_config = YoloConfig(CONFIG_PATH)
+yolo_config = YoloConfig(
+    CONFIG_PATH
+)
 
 if not BLOB_PATH.exists():
+
     raise FileNotFoundError(
         f"YOLO blob file not found:\n{BLOB_PATH}"
     )
 
 
 # =========================================================
-# Shared application state
+# Shared state
 # =========================================================
 
 state_lock = threading.Lock()
@@ -95,363 +101,40 @@ stop_event = threading.Event()
 
 
 # =========================================================
-# Flask application
+# Flask
 # =========================================================
 
 app = Flask(__name__)
 
 
 # =========================================================
-# Create combined DepthAI pipeline
+# YOLO annotation
 # =========================================================
-
-def create_pipeline():
-
-    pipeline = dai.Pipeline()
-
-    # -----------------------------------------------------
-    # RGB camera
-    # -----------------------------------------------------
-
-    camera = pipeline.create(
-        dai.node.ColorCamera
-    )
-
-    camera.setBoardSocket(
-        dai.CameraBoardSocket.CAM_A
-    )
-
-    camera.setResolution(
-        dai.ColorCameraProperties
-        .SensorResolution
-        .THE_1080_P
-    )
-
-    # This is the frame geometry used by ArUco and by
-    # the final browser stream.
-    camera.setPreviewSize(
-        CAMERA_WIDTH,
-        CAMERA_HEIGHT
-    )
-
-    camera.setInterleaved(False)
-
-    camera.setColorOrder(
-        dai.ColorCameraProperties.ColorOrder.BGR
-    )
-
-    camera.setFps(
-        CAMERA_FPS
-    )
-
-    # -----------------------------------------------------
-    # ImageManip
-    #
-    # Convert the 640x480 source frame to the input
-    # dimensions expected by YOLO WITHOUT stretching it.
-    #
-    # For the current model:
-    #
-    #     source = 640x480
-    #     NN     = 640x640
-    #
-    # This results in a 640x480 image centred within
-    # a 640x640 image with padding above and below.
-    # -----------------------------------------------------
-
-    manip = pipeline.create(
-        dai.node.ImageManip
-    )
-
-    manip.initialConfig.setResizeThumbnail(
-        yolo_config.input_width,
-        yolo_config.input_height,
-        0,
-        0,
-        0
-    )
-
-    manip.initialConfig.setFrameType(
-        dai.ImgFrame.Type.BGR888p
-    )
-
-    manip.setMaxOutputFrameSize(
-        yolo_config.input_width
-        * yolo_config.input_height
-        * 3
-    )
-
-    # -----------------------------------------------------
-    # YOLO network
-    # -----------------------------------------------------
-
-    yolo = pipeline.create(
-        dai.node.YoloDetectionNetwork
-    )
-
-    yolo.setBlobPath(
-        str(BLOB_PATH)
-    )
-
-    yolo.setConfidenceThreshold(
-        yolo_config.confidence_threshold
-    )
-
-    yolo.setNumClasses(
-        yolo_config.num_classes
-    )
-
-    yolo.setCoordinateSize(
-        yolo_config.coordinate_size
-    )
-
-    yolo.setIouThreshold(
-        yolo_config.iou_threshold
-    )
-
-    if yolo_config.anchors:
-        yolo.setAnchors(
-            yolo_config.anchors
-        )
-
-    if yolo_config.anchor_masks:
-        yolo.setAnchorMasks(
-            yolo_config.anchor_masks
-        )
-
-    # Do not force the camera pipeline to stop if the
-    # neural network temporarily falls behind.
-    yolo.input.setBlocking(False)
-
-    # -----------------------------------------------------
-    # RGB output to Raspberry Pi
-    # -----------------------------------------------------
-
-    rgb_out = pipeline.create(
-        dai.node.XLinkOut
-    )
-
-    rgb_out.setStreamName(
-        "rgb"
-    )
-
-    # -----------------------------------------------------
-    # Detection output to Raspberry Pi
-    # -----------------------------------------------------
-
-    detection_out = pipeline.create(
-        dai.node.XLinkOut
-    )
-
-    detection_out.setStreamName(
-        "detections"
-    )
-
-    # -----------------------------------------------------
-    # Links
-    #
-    # One camera output feeds BOTH processing branches.
-    # -----------------------------------------------------
-
-    camera.preview.link(
-        rgb_out.input
-    )
-
-    camera.preview.link(
-        manip.inputImage
-    )
-
-    manip.out.link(
-        yolo.input
-    )
-
-    yolo.out.link(
-        detection_out.input
-    )
-
-    return pipeline
-
-
-# =========================================================
-# YOLO helpers
-# =========================================================
-
-def convert_depthai_detections(
-    detection_packet
-):
-    """
-    Convert DepthAI ImgDetection objects into the
-    subsystem's reusable YoloResult representation.
-    """
-
-    results = []
-
-    for detection in detection_packet.detections:
-
-        class_name = yolo_config.get_label(
-            detection.label
-        )
-
-        result = YoloResult.create(
-            class_id=detection.label,
-            class_name=class_name,
-            confidence=detection.confidence,
-            xmin=detection.xmin,
-            ymin=detection.ymin,
-            xmax=detection.xmax,
-            ymax=detection.ymax
-        )
-
-        results.append(
-            result
-        )
-
-    return results
-
-
-def yolo_bbox_to_frame_pixels(
-    result,
-    frame_width,
-    frame_height
-):
-    """
-    Convert a YOLO bounding box from the letterboxed
-    neural-network coordinate system back into the
-    original camera-frame coordinate system.
-
-    The NN receives a letterboxed image, whereas ArUco
-    and the web stream use the original 640x480 frame.
-    """
-
-    nn_width = yolo_config.input_width
-    nn_height = yolo_config.input_height
-
-    # -----------------------------------------------------
-    # Determine scale used by letterboxing
-    # -----------------------------------------------------
-
-    scale = min(
-        nn_width / frame_width,
-        nn_height / frame_height
-    )
-
-    resized_width = (
-        frame_width * scale
-    )
-
-    resized_height = (
-        frame_height * scale
-    )
-
-    # Padding introduced by letterboxing
-    pad_x = (
-        nn_width - resized_width
-    ) / 2.0
-
-    pad_y = (
-        nn_height - resized_height
-    ) / 2.0
-
-    # -----------------------------------------------------
-    # Convert normalized NN coordinates into NN pixels
-    # -----------------------------------------------------
-
-    nn_xmin = (
-        result.xmin * nn_width
-    )
-
-    nn_ymin = (
-        result.ymin * nn_height
-    )
-
-    nn_xmax = (
-        result.xmax * nn_width
-    )
-
-    nn_ymax = (
-        result.ymax * nn_height
-    )
-
-    # -----------------------------------------------------
-    # Remove letterbox padding and reverse the scale
-    # -----------------------------------------------------
-
-    xmin = int(
-        (nn_xmin - pad_x)
-        / scale
-    )
-
-    ymin = int(
-        (nn_ymin - pad_y)
-        / scale
-    )
-
-    xmax = int(
-        (nn_xmax - pad_x)
-        / scale
-    )
-
-    ymax = int(
-        (nn_ymax - pad_y)
-        / scale
-    )
-
-    # -----------------------------------------------------
-    # Clip to real image boundaries
-    # -----------------------------------------------------
-
-    xmin = max(
-        0,
-        min(frame_width - 1, xmin)
-    )
-
-    ymin = max(
-        0,
-        min(frame_height - 1, ymin)
-    )
-
-    xmax = max(
-        0,
-        min(frame_width - 1, xmax)
-    )
-
-    ymax = max(
-        0,
-        min(frame_height - 1, ymax)
-    )
-
-    return (
-        xmin,
-        ymin,
-        xmax,
-        ymax
-    )
-
 
 def annotate_yolo(
     frame,
-    results
+    yolo_results,
+    vision_pipeline
 ):
-    """
-    Draw YOLO bounding boxes and class/confidence labels
-    onto the 640x480 source frame.
-    """
 
     frame_height, frame_width = (
         frame.shape[:2]
     )
 
-    for result in results:
+    for result in yolo_results:
 
         (
             xmin,
             ymin,
             xmax,
             ymax
-        ) = yolo_bbox_to_frame_pixels(
-            result,
-            frame_width,
-            frame_height
+        ) = (
+            vision_pipeline
+            .yolo_bbox_to_frame_pixels(
+                result,
+                frame_width,
+                frame_height
+            )
         )
 
         cv2.rectangle(
@@ -472,7 +155,10 @@ def annotate_yolo(
             label_text,
             (
                 xmin,
-                max(20, ymin - 10)
+                max(
+                    20,
+                    ymin - 10
+                )
             ),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.55,
@@ -490,13 +176,6 @@ def process_aruco(
     aruco_detector,
     pose_estimator
 ):
-    """
-    Detect ArUco markers, estimate their pose and annotate
-    the frame.
-
-    Returns:
-        list[ArucoResult]
-    """
 
     corners, ids, _ = (
         aruco_detector.detect(
@@ -507,9 +186,9 @@ def process_aruco(
     results = []
 
     if ids is None or len(ids) == 0:
+
         return results
 
-    # Draw standard ArUco boundaries/IDs.
     annotated = (
         aruco_detector.annotate(
             frame,
@@ -518,9 +197,8 @@ def process_aruco(
         )
     )
 
-    # Support either an in-place annotation implementation
-    # or one that returns the resulting frame.
     if annotated is not None:
+
         frame[:] = annotated
 
     poses = (
@@ -576,9 +254,9 @@ def process_aruco(
             result
         )
 
-        # -------------------------------------------------
-        # Draw pose axes
-        # -------------------------------------------------
+        # ---------------------------------------------
+        # Draw coordinate axes
+        # ---------------------------------------------
 
         cv2.drawFrameAxes(
             frame,
@@ -589,9 +267,9 @@ def process_aruco(
             MARKER_SIZE_M * 0.5
         )
 
-        # -------------------------------------------------
-        # Pose text
-        # -------------------------------------------------
+        # ---------------------------------------------
+        # Marker position for text
+        # ---------------------------------------------
 
         marker_points = np.array(
             marker_corners,
@@ -605,13 +283,11 @@ def process_aruco(
             marker_points[0][0]
         )
 
-        text_y = int(
-            marker_points[0][1]
-        )
-
         text_y = max(
             80,
-            text_y
+            int(
+                marker_points[0][1]
+            )
         )
 
         pose_text = (
@@ -638,12 +314,12 @@ def process_aruco(
 
 
 # =========================================================
-# Shared ArUco tracking
+# ArUco tracking
 # =========================================================
 
 def update_tracked_markers(
     aruco_results,
-    current_monotonic_time
+    current_time
 ):
 
     for result in aruco_results:
@@ -652,21 +328,19 @@ def update_tracked_markers(
             result.marker_id
         ] = {
             "result": result,
-            "last_seen": current_monotonic_time
+            "last_seen": current_time
         }
 
 
 def get_aruco_state():
-    """
-    Return JSON-compatible ArUco state, including whether
-    each previously detected marker is currently visible.
-    """
 
-    current_time = time.monotonic()
+    current_time = (
+        time.monotonic()
+    )
 
     markers = []
 
-    currently_visible_count = 0
+    visible_count = 0
 
     for marker_id in sorted(
         tracked_markers.keys()
@@ -682,13 +356,10 @@ def get_aruco_state():
             marker_state["result"]
         )
 
-        last_seen = (
-            marker_state["last_seen"]
-        )
-
         age_seconds = max(
             0.0,
-            current_time - last_seen
+            current_time
+            - marker_state["last_seen"]
         )
 
         currently_visible = (
@@ -697,7 +368,7 @@ def get_aruco_state():
         )
 
         if currently_visible:
-            currently_visible_count += 1
+            visible_count += 1
 
         marker_data = (
             result.to_dict()
@@ -719,13 +390,14 @@ def get_aruco_state():
         )
 
     return {
-        "detected": len(markers) > 0,
+        "detected":
+            len(markers) > 0,
 
         "tracked_marker_count":
             len(markers),
 
         "currently_visible_count":
-            currently_visible_count,
+            visible_count,
 
         "markers":
             markers
@@ -733,7 +405,7 @@ def get_aruco_state():
 
 
 # =========================================================
-# Frame status overlay
+# Status overlay
 # =========================================================
 
 def annotate_status(
@@ -755,10 +427,7 @@ def annotate_status(
 
     cv2.putText(
         frame,
-        (
-            f"YOLO detections: "
-            f"{yolo_count}"
-        ),
+        f"YOLO detections: {yolo_count}",
         (10, 50),
         cv2.FONT_HERSHEY_SIMPLEX,
         0.6,
@@ -768,10 +437,7 @@ def annotate_status(
 
     cv2.putText(
         frame,
-        (
-            f"ArUco markers: "
-            f"{aruco_count}"
-        ),
+        f"ArUco markers: {aruco_count}",
         (10, 75),
         cv2.FONT_HERSHEY_SIMPLEX,
         0.6,
@@ -781,7 +447,7 @@ def annotate_status(
 
 
 # =========================================================
-# Background processing loop
+# Background processing
 # =========================================================
 
 def processing_loop():
@@ -789,12 +455,6 @@ def processing_loop():
     global latest_jpeg
     global latest_yolo_results
     global latest_fps
-
-    pipeline = create_pipeline()
-
-    # -----------------------------------------------------
-    # Create ArUco detector
-    # -----------------------------------------------------
 
     aruco_detector = ArucoDetector(
         ARUCO_DICTIONARY
@@ -811,8 +471,7 @@ def processing_loop():
 
     print(
         f"Camera frame: "
-        f"{CAMERA_WIDTH} x "
-        f"{CAMERA_HEIGHT}"
+        f"{CAMERA_WIDTH} x {CAMERA_HEIGHT}"
     )
 
     print(
@@ -844,9 +503,13 @@ def processing_loop():
 
     try:
 
-        with dai.Device(
-            pipeline
-        ) as device:
+        with OakVisionPipeline(
+            blob_path=BLOB_PATH,
+            yolo_config=yolo_config,
+            camera_width=CAMERA_WIDTH,
+            camera_height=CAMERA_HEIGHT,
+            camera_fps=CAMERA_FPS
+        ) as vision:
 
             print(
                 "OAK-D Lite connected."
@@ -856,32 +519,10 @@ def processing_loop():
                 "YOLO model loaded onto Myriad X."
             )
 
-            # -------------------------------------------------
-            # Obtain RGB calibration from the OAK-D Lite
-            # -------------------------------------------------
-
-            calibration = (
-                device.readCalibration()
-            )
-
-            camera_matrix = np.array(
-                calibration.getCameraIntrinsics(
-                    dai.CameraBoardSocket.CAM_A,
-                    CAMERA_WIDTH,
-                    CAMERA_HEIGHT
-                ),
-                dtype=np.float64
-            )
-
-            distortion_coefficients = (
-                np.array(
-                    calibration
-                    .getDistortionCoefficients(
-                        dai.CameraBoardSocket.CAM_A
-                    ),
-                    dtype=np.float64
-                )
-            )
+            (
+                camera_matrix,
+                distortion_coefficients
+            ) = vision.get_rgb_calibration()
 
             pose_estimator = (
                 ArucoPoseEstimator(
@@ -906,39 +547,7 @@ def processing_loop():
 
             print()
 
-            # -------------------------------------------------
-            # Device queues
-            # -------------------------------------------------
-
-            rgb_queue = (
-                device.getOutputQueue(
-                    name="rgb",
-                    maxSize=8,
-                    blocking=False
-                )
-            )
-
-            detection_queue = (
-                device.getOutputQueue(
-                    name="detections",
-                    maxSize=8,
-                    blocking=False
-                )
-            )
-
-            # -------------------------------------------------
-            # Sequence-number caches
-            #
-            # The RGB frame and YOLO result from the same
-            # original camera image have the same sequence
-            # number. Matching them prevents drawing a
-            # detection from one frame onto another.
-            # -------------------------------------------------
-
-            pending_frames = {}
-            pending_detections = {}
-
-            processed_frame_count = 0
+            frame_counter = 0
 
             start_time = (
                 time.monotonic()
@@ -946,236 +555,124 @@ def processing_loop():
 
             while not stop_event.is_set():
 
-                # -------------------------------------------------
-                # Wait for next camera frame
-                # -------------------------------------------------
+                # -----------------------------------------
+                # Receive synchronised frame + YOLO result
+                # -----------------------------------------
 
-                rgb_packet = (
-                    rgb_queue.get()
-                )
-
-                sequence_number = (
-                    rgb_packet
-                    .getSequenceNum()
-                )
-
-                frame = (
-                    rgb_packet
-                    .getCvFrame()
-                )
-
-                pending_frames[
+                (
+                    frame,
+                    yolo_results,
                     sequence_number
-                ] = frame
+                ) = (
+                    vision
+                    .get_frame_and_detections()
+                )
 
-                # -------------------------------------------------
-                # Drain any available YOLO result packets
-                # -------------------------------------------------
+                current_time = (
+                    time.monotonic()
+                )
 
-                while True:
+                # -----------------------------------------
+                # ArUco
+                # -----------------------------------------
 
-                    detection_packet = (
-                        detection_queue
-                        .tryGet()
-                    )
-
-                    if detection_packet is None:
-                        break
-
-                    detection_sequence = (
-                        detection_packet
-                        .getSequenceNum()
-                    )
-
-                    pending_detections[
-                        detection_sequence
-                    ] = (
-                        convert_depthai_detections(
-                            detection_packet
-                        )
-                    )
-
-                # -------------------------------------------------
-                # Find frames for which BOTH RGB and YOLO output
-                # are available.
-                # -------------------------------------------------
-
-                common_sequences = sorted(
-                    set(
-                        pending_frames.keys()
-                    )
-                    &
-                    set(
-                        pending_detections.keys()
+                aruco_results = (
+                    process_aruco(
+                        frame,
+                        aruco_detector,
+                        pose_estimator
                     )
                 )
 
-                for matched_sequence in (
-                    common_sequences
-                ):
+                with state_lock:
 
-                    matched_frame = (
-                        pending_frames.pop(
-                            matched_sequence
-                        )
+                    update_tracked_markers(
+                        aruco_results,
+                        current_time
                     )
 
-                    yolo_results = (
-                        pending_detections.pop(
-                            matched_sequence
-                        )
+                # -----------------------------------------
+                # YOLO annotation
+                # -----------------------------------------
+
+                annotate_yolo(
+                    frame,
+                    yolo_results,
+                    vision
+                )
+
+                # -----------------------------------------
+                # FPS
+                # -----------------------------------------
+
+                frame_counter += 1
+
+                elapsed = (
+                    current_time
+                    - start_time
+                )
+
+                if elapsed > 0:
+
+                    fps = (
+                        frame_counter
+                        / elapsed
                     )
 
-                    current_time = (
-                        time.monotonic()
+                else:
+
+                    fps = 0.0
+
+                # -----------------------------------------
+                # General overlay
+                # -----------------------------------------
+
+                annotate_status(
+                    frame,
+                    fps,
+                    len(yolo_results),
+                    len(aruco_results)
+                )
+
+                # -----------------------------------------
+                # JPEG
+                # -----------------------------------------
+
+                success, encoded_frame = (
+                    cv2.imencode(
+                        ".jpg",
+                        frame,
+                        [
+                            cv2.IMWRITE_JPEG_QUALITY,
+                            JPEG_QUALITY
+                        ]
+                    )
+                )
+
+                if not success:
+                    continue
+
+                jpeg_bytes = (
+                    encoded_frame.tobytes()
+                )
+
+                # -----------------------------------------
+                # Shared state
+                # -----------------------------------------
+
+                with state_lock:
+
+                    latest_jpeg = (
+                        jpeg_bytes
                     )
 
-                    # ---------------------------------------------
-                    # ArUco processing on original 640x480 frame
-                    # ---------------------------------------------
-
-                    aruco_results = (
-                        process_aruco(
-                            matched_frame,
-                            aruco_detector,
-                            pose_estimator
-                        )
-                    )
-
-                    # ---------------------------------------------
-                    # Track latest ArUco state
-                    # ---------------------------------------------
-
-                    with state_lock:
-
-                        update_tracked_markers(
-                            aruco_results,
-                            current_time
-                        )
-
-                    # ---------------------------------------------
-                    # Draw YOLO results
-                    #
-                    # Bounding boxes are transformed out of the
-                    # 640x640 letterbox and into 640x480 frame
-                    # coordinates.
-                    # ---------------------------------------------
-
-                    annotate_yolo(
-                        matched_frame,
+                    latest_yolo_results = (
                         yolo_results
                     )
 
-                    # ---------------------------------------------
-                    # FPS
-                    # ---------------------------------------------
-
-                    processed_frame_count += 1
-
-                    elapsed = (
-                        current_time
-                        - start_time
+                    latest_fps = (
+                        fps
                     )
-
-                    if elapsed > 0:
-
-                        fps = (
-                            processed_frame_count
-                            / elapsed
-                        )
-
-                    else:
-
-                        fps = 0.0
-
-                    # ---------------------------------------------
-                    # Status text
-                    # ---------------------------------------------
-
-                    annotate_status(
-                        matched_frame,
-                        fps,
-                        len(yolo_results),
-                        len(aruco_results)
-                    )
-
-                    # ---------------------------------------------
-                    # JPEG encoding
-                    # ---------------------------------------------
-
-                    success, encoded_frame = (
-                        cv2.imencode(
-                            ".jpg",
-                            matched_frame,
-                            [
-                                cv2.IMWRITE_JPEG_QUALITY,
-                                JPEG_QUALITY
-                            ]
-                        )
-                    )
-
-                    if not success:
-                        continue
-
-                    jpeg_bytes = (
-                        encoded_frame
-                        .tobytes()
-                    )
-
-                    # ---------------------------------------------
-                    # Publish latest shared state
-                    # ---------------------------------------------
-
-                    with state_lock:
-
-                        latest_jpeg = (
-                            jpeg_bytes
-                        )
-
-                        latest_yolo_results = (
-                            yolo_results
-                        )
-
-                        latest_fps = (
-                            fps
-                        )
-
-                # -------------------------------------------------
-                # Remove frames/detections that will never match.
-                #
-                # This prevents slow growth if the NN drops an
-                # occasional frame because its input is nonblocking.
-                # -------------------------------------------------
-
-                if len(pending_frames) > 30:
-
-                    oldest_sequences = sorted(
-                        pending_frames.keys()
-                    )[:-20]
-
-                    for old_sequence in (
-                        oldest_sequences
-                    ):
-                        pending_frames.pop(
-                            old_sequence,
-                            None
-                        )
-
-                if len(
-                    pending_detections
-                ) > 30:
-
-                    oldest_sequences = sorted(
-                        pending_detections.keys()
-                    )[:-20]
-
-                    for old_sequence in (
-                        oldest_sequences
-                    ):
-                        pending_detections.pop(
-                            old_sequence,
-                            None
-                        )
 
     except Exception as error:
 
@@ -1200,6 +697,7 @@ def index():
 
     return """
     <!DOCTYPE html>
+
     <html>
 
     <head>
@@ -1277,8 +775,6 @@ def generate_mjpeg():
             + b"\r\n"
         )
 
-        # Avoid repeatedly sending the exact same frame
-        # as fast as the Flask thread can execute.
         time.sleep(
             0.005
         )
@@ -1297,7 +793,7 @@ def video_feed():
 
 
 # =========================================================
-# YOLO JSON endpoint
+# YOLO API
 # =========================================================
 
 @app.route(
@@ -1328,7 +824,7 @@ def api_yolo_detections():
 
 
 # =========================================================
-# ArUco JSON endpoint
+# ArUco API
 # =========================================================
 
 @app.route(
@@ -1348,7 +844,7 @@ def api_aruco_markers():
 
 
 # =========================================================
-# Combined TAIP JSON endpoint
+# Combined TAIP API
 # =========================================================
 
 @app.route(
@@ -1373,7 +869,10 @@ def api_taip():
     return jsonify(
         {
             "fps":
-                round(fps, 2),
+                round(
+                    fps,
+                    2
+                ),
 
             "yolo": {
                 "detected":
