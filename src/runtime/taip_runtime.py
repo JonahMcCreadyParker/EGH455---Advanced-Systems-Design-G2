@@ -167,7 +167,7 @@ class TaipRuntime:
         )
 
         self.flask_port = (
-            5000
+            5001
         )
 
         self.app = Flask(
@@ -790,7 +790,7 @@ class TaipRuntime:
                 ),
                 cv2.FONT_HERSHEY_SIMPLEX,
                 0.45,
-                (255, 255, 255),
+                (0, 255, 255),
                 2
             )
 
@@ -831,7 +831,7 @@ class TaipRuntime:
                 frame,
                 (xmin, ymin),
                 (xmax, ymax),
-                (255, 255, 255),
+                (0, 255, 255),
                 2
             )
 
@@ -852,7 +852,7 @@ class TaipRuntime:
                 ),
                 cv2.FONT_HERSHEY_SIMPLEX,
                 0.55,
-                (255, 255, 255),
+                (0, 255, 255),
                 2
             )
 
@@ -876,7 +876,7 @@ class TaipRuntime:
             (10, 25),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.6,
-            (255, 255, 255),
+            (0, 255, 255),
             2
         )
 
@@ -886,7 +886,7 @@ class TaipRuntime:
             (10, 50),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.6,
-            (255, 255, 255),
+            (0, 255, 255),
             2
         )
 
@@ -896,7 +896,7 @@ class TaipRuntime:
             (10, 75),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.6,
-            (255, 255, 255),
+            (0, 255, 255),
             2
         )
 
@@ -941,7 +941,7 @@ class TaipRuntime:
             (10, 100),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.55,
-            (255, 255, 255),
+            (0, 255, 255),
             2
         )
 
@@ -989,7 +989,7 @@ class TaipRuntime:
             (10, 125),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.55,
-            (255, 255, 255),
+            (0, 255, 255),
             2
         )
 
