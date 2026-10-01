@@ -2,6 +2,8 @@ from flask import Flask, Response, render_template, jsonify
 
 from sensors.enviro import EnviroSensors
 
+from display.enviro_display import EnviroDisplay
+
 from sensors.database import (
     initialise_database,
     save_reading,
@@ -25,6 +27,7 @@ app = Flask(__name__)
 
 sensors = EnviroSensors()
 
+display = EnviroDisplay()
 
 # =========================================================
 # DATABASE
@@ -234,6 +237,41 @@ def video_feed():
             "TAIP video unavailable",
             503
         )
+
+
+# =========================================================
+# DISPLAY
+# =========================================================
+
+@app.route(
+    "/api/display/<view>",
+    methods=["POST"]
+)
+def set_display(view):
+
+    valid_views = [
+        "position",
+        "temperature",
+        "pressure",
+        "humidity",
+        "light",
+        "logs",
+        "gas"
+    ]
+
+    if view not in valid_views:
+
+        return jsonify({
+            "error": "Invalid display view"
+        }), 400
+
+    display.set_view(
+        view
+    )
+
+    return jsonify({
+        "view": view
+    })
 
 
 # =========================================================

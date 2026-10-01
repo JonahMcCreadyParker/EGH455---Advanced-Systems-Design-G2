@@ -12,8 +12,6 @@ const UPDATE_INTERVAL_MS = 1000;
 
 const ARUCO_UPDATE_INTERVAL_MS = 500;
 
-const TARGET_UPDATE_INTERVAL_MS = 2000;
-
 const MAX_POINTS = 60;
 
 
@@ -28,9 +26,6 @@ let latestData = null;
 let lastReadingId = null;
 
 let latestArucoDetections = [];
-
-let capturedTargets = [];
-
 
 const history = {
 
@@ -289,56 +284,36 @@ const sensorChart =
 ========================================================= */
 
 document
-    .querySelectorAll(
-        ".tab"
-    )
-    .forEach(
+    .querySelectorAll(".tab")
+    .forEach(button => {
 
-        button => {
+        button.addEventListener("click", async function () {
 
-            button.addEventListener(
+            document
+                .querySelectorAll(".tab")
+                .forEach(tab => {
+                    tab.classList.remove("active");
+                });
 
-                "click",
+            this.classList.add("active");
 
-                function () {
+            currentView = this.dataset.view;
 
-
-                    document
-                        .querySelectorAll(
-                            ".tab"
-                        )
-                        .forEach(
-
-                            tab => {
-
-                                tab.classList.remove(
-                                    "active"
-                                );
-
-                            }
-
-                        );
-
-
-                    this.classList.add(
-                        "active"
-                    );
-
-
-                    currentView =
-                        this.dataset.view;
-
-
-                    updateView();
-
-                }
-
+            console.log(
+                "Selected tab:",
+                currentView
             );
 
-        }
+            // Update browser content
+            updateView();
 
-    );
+            // Update physical Enviro+ LCD
+            await setPhysicalDisplay(
+                currentView
+            );
+        });
 
+    });
 
 /* =========================================================
    UPDATE TAB VIEW
@@ -507,6 +482,37 @@ function updateView() {
 /* =========================================================
    POSITION VIEW
 ========================================================= */
+
+async function setPhysicalDisplay(view) {
+
+    try {
+
+        const response = await fetch(
+            `/api/display/${view}`,
+            {
+                method: "POST"
+            }
+        );
+
+        if (!response.ok) {
+            throw new Error(
+                `Display request failed: ${response.status}`
+            );
+        }
+
+        console.log(
+            `Physical display changed to: ${view}`
+        );
+
+    } catch (error) {
+
+        console.error(
+            "Physical display error:",
+            error
+        );
+
+    }
+}
 
 function renderPositionView() {
 
@@ -2223,14 +2229,6 @@ async function startDashboard() {
 
     await updateArucoTargets();
 
-
-    /*
-     * Load previously captured unique targets.
-     */
-
-    await updateTargetImages();
-
-
     /*
      * Sensor updates.
      */
@@ -2255,20 +2253,6 @@ async function startDashboard() {
         ARUCO_UPDATE_INTERVAL_MS
 
     );
-
-
-    /*
-     * Unique target image updates.
-     */
-
-    setInterval(
-
-        updateTargetImages,
-
-        TARGET_UPDATE_INTERVAL_MS
-
-    );
-
 }
 
 
