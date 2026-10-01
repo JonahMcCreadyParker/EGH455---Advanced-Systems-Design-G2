@@ -50,6 +50,8 @@ def sensor_task():
 
             save_reading(reading)
 
+            display.update_sensor_data(reading)
+
         except Exception as error:
 
             print(

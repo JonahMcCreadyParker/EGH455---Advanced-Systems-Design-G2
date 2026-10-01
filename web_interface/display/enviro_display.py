@@ -1,3 +1,4 @@
+import colorsys
 import io
 import socket
 import threading
@@ -11,21 +12,16 @@ import ST7735
 class EnviroDisplay:
 
     def __init__(self):
-        """
-        Initialise the Enviro+ ST7735 LCD.
-
-        Physical display behaviour:
-            position -> TAIP annotated video stream
-            logs     -> Raspberry Pi IP address
-            others   -> currently leave existing display unchanged
-        """
-
         self.disp = ST7735.ST7735(
             port=0,
             cs=1,
             dc=9,
             backlight=12,
-            rotation=270,
+
+            # Use 90 if this fixes the upside-down screen.
+            # Change back to 270 if required for your hardware.
+            rotation=90,
+
             spi_speed_hz=10000000
         )
 
@@ -34,14 +30,58 @@ class EnviroDisplay:
         self.width = self.disp.width
         self.height = self.disp.height
 
-        # Start with IP address displayed.
         self.current_view = "logs"
-
         self.running = True
 
-        # Lock prevents the video thread and Flask thread
-        # writing to the LCD at exactly the same time.
         self.display_lock = threading.Lock()
+
+        # ----------------------------------------------------------
+        # Sensor data
+        # ----------------------------------------------------------
+
+        self.sensor_data = {
+            "temperature": 0.0,
+            "pressure": 0.0,
+            "humidity": 0.0,
+            "light": 0.0,
+            "gas": 0.0
+        }
+
+        # Keep a full LCD-width history just like combined.py.
+        self.values = {
+            name: [0.0] * self.width
+            for name in self.sensor_data
+        }
+
+        self.units = {
+            "temperature": "C",
+            "pressure": "hPa",
+            "humidity": "%",
+            "light": "Lux",
+            "gas": "kO"
+        }
+
+        # Position of graph below text.
+        self.top_pos = 25
+
+        try:
+            self.font = ImageFont.truetype(
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                20
+            )
+
+            self.small_font = ImageFont.truetype(
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                10
+            )
+
+        except Exception:
+            self.font = ImageFont.load_default()
+            self.small_font = ImageFont.load_default()
+
+        # ----------------------------------------------------------
+        # Display thread
+        # ----------------------------------------------------------
 
         self.thread = threading.Thread(
             target=self._display_loop,
@@ -52,54 +92,77 @@ class EnviroDisplay:
 
         print("Enviro+ display initialised")
 
-
-    # =========================================================
-    # VIEW CONTROL
-    # =========================================================
+    # ==============================================================
+    # PUBLIC INTERFACE
+    # ==============================================================
 
     def set_view(self, view):
         """
-        Called by Flask when the user selects a tab
-        in the web interface.
+        Called by Flask when the web-interface tab changes.
         """
 
         print(f"Enviro+ display view: {view}")
 
         self.current_view = view
 
-        # Do this immediately rather than waiting for the
-        # video-stream loop to finish.
         if view == "logs":
             self._show_ip_address()
 
+    def update_sensor_data(self, data):
+        """
+        Update LCD sensor values using data already collected by the
+        sensor subsystem.
 
-    # =========================================================
-    # MAIN DISPLAY LOOP
-    # =========================================================
+        Expected keys:
+            temperature
+            pressure
+            humidity
+            light
+            gas
+        """
+
+        if not data:
+            return
+
+        for sensor in self.sensor_data:
+
+            if sensor not in data:
+                continue
+
+            try:
+                value = float(data[sensor])
+            except (TypeError, ValueError):
+                continue
+
+            self.sensor_data[sensor] = value
+
+            history = self.values[sensor]
+
+            self.values[sensor] = (
+                history[1:] + [value]
+            )
+
+    # ==============================================================
+    # DISPLAY LOOP
+    # ==============================================================
 
     def _display_loop(self):
-        """
-        Background thread controlling the physical LCD.
-        """
 
         while self.running:
 
             try:
 
-                # -------------------------------------------------
-                # POSITION
-                # -------------------------------------------------
-                # Display the annotated TAIP video stream.
+                # --------------------------------------------------
+                # TAIP VIDEO
+                # --------------------------------------------------
 
                 if self.current_view == "position":
 
                     self._show_taip_stream()
 
-
-                # -------------------------------------------------
-                # LOGS
-                # -------------------------------------------------
-                # Display the Raspberry Pi IP address.
+                # --------------------------------------------------
+                # IP ADDRESS
+                # --------------------------------------------------
 
                 elif self.current_view == "logs":
 
@@ -107,15 +170,21 @@ class EnviroDisplay:
 
                     time.sleep(1)
 
+                # --------------------------------------------------
+                # SENSOR GRAPH
+                # --------------------------------------------------
 
-                # -------------------------------------------------
-                # OTHER VIEWS
-                # -------------------------------------------------
+                elif self.current_view in self.sensor_data:
+
+                    self._show_sensor_graph(
+                        self.current_view
+                    )
+
+                    time.sleep(0.25)
 
                 else:
 
                     time.sleep(0.1)
-
 
             except Exception as error:
 
@@ -125,15 +194,134 @@ class EnviroDisplay:
 
                 time.sleep(1)
 
+    # ==============================================================
+    # SENSOR GRAPH
+    # ==============================================================
 
-    # =========================================================
+    def _show_sensor_graph(self, variable):
+
+        if self.current_view != variable:
+            return
+
+        history = self.values[variable]
+
+        if not history:
+            return
+
+        value = self.sensor_data[variable]
+        unit = self.units[variable]
+
+        image = Image.new(
+            "RGB",
+            (self.width, self.height),
+            (255, 255, 255)
+        )
+
+        draw = ImageDraw.Draw(image)
+
+        # ----------------------------------------------------------
+        # Calculate graph scaling
+        # ----------------------------------------------------------
+
+        vmin = min(history)
+        vmax = max(history)
+
+        colours = [
+            (v - vmin + 1) /
+            (vmax - vmin + 1)
+            for v in history
+        ]
+
+        # ----------------------------------------------------------
+        # Heading
+        # ----------------------------------------------------------
+
+        message = (
+            f"{variable[:4]}: "
+            f"{value:.1f} {unit}"
+        )
+
+        draw.text(
+            (0, 0),
+            message,
+            font=self.font,
+            fill=(0, 0, 0)
+        )
+
+        # ----------------------------------------------------------
+        # Graph
+        #
+        # Same concept used by combined.py:
+        # value determines both vertical position and background hue.
+        # ----------------------------------------------------------
+
+        for i, scaled_value in enumerate(colours):
+
+            colour = (
+                1.0 - scaled_value
+            ) * 0.6
+
+            r, g, b = [
+                int(x * 255.0)
+                for x in colorsys.hsv_to_rgb(
+                    colour,
+                    1.0,
+                    1.0
+                )
+            ]
+
+            # Coloured graph background.
+            draw.rectangle(
+                (
+                    i,
+                    self.top_pos,
+                    i + 1,
+                    self.height
+                ),
+                fill=(r, g, b)
+            )
+
+            # Black graph line.
+            line_y = (
+                self.height
+                - (
+                    self.top_pos
+                    + (
+                        scaled_value
+                        * (
+                            self.height
+                            - self.top_pos
+                        )
+                    )
+                )
+                + self.top_pos
+            )
+
+            draw.rectangle(
+                (
+                    i,
+                    line_y,
+                    i + 1,
+                    line_y + 1
+                ),
+                fill=(0, 0, 0)
+            )
+
+        # Prevent an old view overwriting a newly selected view.
+        if self.current_view != variable:
+            return
+
+        with self.display_lock:
+
+            if self.current_view == variable:
+
+                self.disp.display(image)
+
+    # ==============================================================
     # IP ADDRESS
-    # =========================================================
+    # ==============================================================
 
     def _get_ip_address(self):
-        """
-        Determine the Raspberry Pi's current LAN IP address.
-        """
 
         sock = None
 
@@ -144,28 +332,19 @@ class EnviroDisplay:
                 socket.SOCK_DGRAM
             )
 
-            # No data is actually sent.
-            # This allows Linux to determine which network
-            # interface would be used.
             sock.connect(
                 ("8.8.8.8", 80)
             )
 
-            ip_address = (
-                sock.getsockname()[0]
-            )
-
-            return ip_address
-
+            return sock.getsockname()[0]
 
         except Exception as error:
 
             print(
-                f"Unable to determine IP address: {error}"
+                f"Unable to determine IP: {error}"
             )
 
             return "No network"
-
 
         finally:
 
@@ -177,190 +356,77 @@ class EnviroDisplay:
                 except Exception:
                     pass
 
-
     def _show_ip_address(self):
-        """
-        Draw the current Raspberry Pi IP address
-        on the Enviro+ LCD.
-        """
 
-        # Don't allow this function to overwrite another
-        # view if the tab changed while it was being called.
         if self.current_view != "logs":
             return
 
-
         image = Image.new(
             "RGB",
-            (
-                self.width,
-                self.height
-            ),
-            (
-                0,
-                0,
-                0
-            )
+            (self.width, self.height),
+            (0, 0, 0)
         )
 
+        draw = ImageDraw.Draw(image)
 
-        draw = ImageDraw.Draw(
-            image
-        )
-
-
-        # -----------------------------------------------------
-        # FONTS
-        # -----------------------------------------------------
-
-        try:
-
-            title_font = ImageFont.truetype(
-                "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-                14
-            )
-
-
-            ip_font = ImageFont.truetype(
-                "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-                20
-            )
-
-
-            small_font = ImageFont.truetype(
-                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-                10
-            )
-
-
-        except Exception:
-
-            title_font = (
-                ImageFont.load_default()
-            )
-
-            ip_font = (
-                ImageFont.load_default()
-            )
-
-            small_font = (
-                ImageFont.load_default()
-            )
-
-
-        ip_address = (
-            self._get_ip_address()
-        )
-
-
-
-        # -----------------------------------------------------
-        # IP ADDRESS
-        # -----------------------------------------------------
+        ip_address = self._get_ip_address()
 
         draw.text(
             (5, 30),
             ip_address,
-            font=ip_font,
-            fill=(
-                255,
-                255,
-                255
-            )
+            font=self.font,
+            fill=(255, 255, 255)
         )
-
-        # Make sure the tab hasn't changed while
-        # the IP image was being created.
 
         if self.current_view != "logs":
             return
 
-
         with self.display_lock:
 
-            # Check one final time after acquiring the lock.
-
             if self.current_view == "logs":
-                image = image.rotate(180)
-                self.disp.display(
-                    image
-                )
 
+                self.disp.display(image)
 
-    # =========================================================
-    # TAIP VIDEO STREAM
-    # =========================================================
+    # ==============================================================
+    # TAIP VIDEO
+    # ==============================================================
 
     def _show_taip_stream(self):
-        """
-        Read the annotated MJPEG stream from TAIP and
-        display each frame on the Enviro+ LCD.
-
-        TAIP is expected to be running on port 5001.
-        """
 
         print(
-            "Connecting Enviro+ LCD to TAIP video..."
+            "Connecting Enviro+ LCD "
+            "to TAIP video..."
         )
 
-
         response = None
-
 
         try:
 
             response = requests.get(
                 "http://127.0.0.1:5001/video_feed",
                 stream=True,
-
-                # Short read timeout is intentional.
-                # It prevents the stream from blocking forever
-                # after the user switches away from Position.
-                timeout=(
-                    2,
-                    2
-                )
+                timeout=(2, 2)
             )
-
 
             response.raise_for_status()
 
-
             buffer = b""
-
 
             for chunk in response.iter_content(
                 chunk_size=4096
             ):
-
-                # -------------------------------------------------
-                # CHECK CURRENT TAB
-                # -------------------------------------------------
 
                 if (
                     not self.running
                     or
                     self.current_view != "position"
                 ):
-
-                    print(
-                        "Stopping Enviro+ video "
-                        f"- new view: {self.current_view}"
-                    )
-
                     break
-
 
                 if not chunk:
                     continue
 
-
                 buffer += chunk
-
-
-                # -------------------------------------------------
-                # FIND JPEG FRAME
-                # -------------------------------------------------
 
                 start = buffer.find(
                     b"\xff\xd8"
@@ -370,61 +436,26 @@ class EnviroDisplay:
                     b"\xff\xd9"
                 )
 
-
                 if (
                     start == -1
-                    or
-                    end == -1
-                    or
-                    end <= start
+                    or end == -1
+                    or end <= start
                 ):
-
                     continue
 
-
                 jpeg_data = (
-                    buffer[
-                        start:
-                        end + 2
-                    ]
+                    buffer[start:end + 2]
                 )
 
-
-                buffer = (
-                    buffer[
-                        end + 2:
-                    ]
-                )
-
-
-                # Tab may have changed while receiving
-                # the JPEG frame.
-
-                if self.current_view != "position":
-                    break
-
-
-                # -------------------------------------------------
-                # DECODE FRAME
-                # -------------------------------------------------
+                buffer = buffer[end + 2:]
 
                 try:
 
                     image = Image.open(
-                        io.BytesIO(
-                            jpeg_data
-                        )
+                        io.BytesIO(jpeg_data)
                     )
 
-
-                    image = image.convert(
-                        "RGB"
-                    )
-
-
-                    # -------------------------------------------------
-                    # FIT CAMERA FRAME TO LCD
-                    # -------------------------------------------------
+                    image = image.convert("RGB")
 
                     image = image.resize(
                         (
@@ -433,58 +464,44 @@ class EnviroDisplay:
                         )
                     )
 
-
                 except Exception as error:
 
                     print(
-                        f"JPEG decode error: {error}"
+                        "JPEG decode error:",
+                        error
                     )
 
                     continue
 
-
-                # -------------------------------------------------
-                # DISPLAY FRAME
-                # -------------------------------------------------
-
                 if self.current_view != "position":
                     break
 
-
                 with self.display_lock:
 
-                    # Important final check.
-                    #
-                    # This prevents an old camera frame from
-                    # overwriting the IP screen after Logs
-                    # has been selected.
+                    if (
+                        self.current_view
+                        == "position"
+                    ):
 
-                    if self.current_view == "position":
-                        image = image.rotate(180)
                         self.disp.display(
                             image
                         )
 
-
         except requests.exceptions.ReadTimeout:
-
-            # A read timeout is not necessarily an error.
-            # It also allows us to check whether the user
-            # switched tabs.
 
             if self.current_view == "position":
 
                 print(
-                    "TAIP video read timeout - reconnecting..."
+                    "TAIP video timeout "
+                    "- reconnecting..."
                 )
-
 
         except requests.exceptions.ConnectionError:
 
             print(
-                "Unable to connect to TAIP video server"
+                "Unable to connect to "
+                "TAIP video server"
             )
-
 
         except requests.RequestException as error:
 
@@ -492,13 +509,11 @@ class EnviroDisplay:
                 f"TAIP video error: {error}"
             )
 
-
         except Exception as error:
 
             print(
                 f"Video display error: {error}"
             )
-
 
         finally:
 
@@ -510,28 +525,15 @@ class EnviroDisplay:
                 except Exception:
                     pass
 
-
             print(
                 "TAIP LCD video connection closed"
             )
 
-
-            # If we left the video because Logs was selected,
-            # immediately make sure the IP screen is visible.
-
-            if self.current_view == "logs":
-
-                self._show_ip_address()
-
-
-    # =========================================================
+    # ==============================================================
     # SHUTDOWN
-    # =========================================================
+    # ==============================================================
 
     def stop(self):
-        """
-        Stop the physical display controller.
-        """
 
         print(
             "Stopping Enviro+ display"
