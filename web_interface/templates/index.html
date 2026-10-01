@@ -1,0 +1,693 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+
+    <meta charset="UTF-8">
+
+    <meta
+        name="viewport"
+        content="width=device-width, initial-scale=1.0"
+    >
+
+    <title>
+        Payload Monitoring Dashboard
+    </title>
+
+    <link
+        rel="stylesheet"
+        href="{{ url_for('static', filename='css/style.css') }}"
+    >
+
+</head>
+
+
+<body>
+
+
+<!-- =========================================================
+     HEADER
+========================================================= -->
+
+<header>
+
+    <div class="brand">
+
+        Payload Web Interface
+
+    </div>
+
+
+    <div class="header-right">
+
+        <div
+            class="status"
+            id="systemStatus"
+        >
+            ● Connecting...
+        </div>
+
+    </div>
+
+</header>
+
+
+
+<div class="page">
+
+
+    <!-- =====================================================
+         SIDEBAR
+    ====================================================== -->
+
+    <aside>
+
+
+        <!-- =================================================
+             LIVE IMAGE STREAM
+        ================================================== -->
+
+        <h3>
+            Image Stream
+        </h3>
+
+
+        <div class="thumb live-thumb">
+
+            <img
+                src="{{ url_for('video_feed') }}"
+                alt="Camera Stream"
+            >
+
+            <div class="thumb-label">
+                LIVE
+            </div>
+
+        </div>
+
+
+
+        <!-- =================================================
+             SYSTEM INFORMATION
+        ================================================== -->
+
+        <div class="sidebar-info">
+
+
+            <div class="sidebar-row">
+
+                <span>
+                    Camera
+                </span>
+
+                <strong>
+                    OAK-Lite
+                </strong>
+
+            </div>
+
+
+            <div class="sidebar-row">
+
+                <span>
+                    Stream
+                </span>
+
+                <strong class="online">
+                    Active
+                </strong>
+
+            </div>
+
+
+            <div class="sidebar-row">
+
+                <span>
+                    Sensors
+                </span>
+
+                <strong class="online">
+                    Enviro+
+                </strong>
+
+            </div>
+
+
+            <div class="sidebar-row">
+
+                <span>
+                    ArUco
+                </span>
+
+                <strong
+                    class="online"
+                    id="arucoStatus"
+                >
+                    Active
+                </strong>
+
+            </div>
+
+
+        </div>
+
+
+
+        <!-- =================================================
+             UNIQUE CAPTURED TARGETS
+        ================================================== -->
+
+        <div class="target-image-section">
+
+
+            <div class="sidebar-section-heading">
+
+                <h3>
+                    Detected Targets
+                </h3>
+
+                <span
+                    class="target-count"
+                    id="targetCount"
+                >
+                    0
+                </span>
+
+            </div>
+
+
+            <div id="targetImages">
+
+                <div class="no-targets">
+
+                    No targets captured
+
+                </div>
+
+            </div>
+
+
+        </div>
+
+
+    </aside>
+
+
+
+    <!-- =====================================================
+         MAIN DASHBOARD
+    ====================================================== -->
+
+    <main>
+
+
+        <!-- =================================================
+             NAVIGATION TABS
+        ================================================== -->
+
+        <nav class="tabs">
+
+
+            <button
+                class="tab"
+                data-view="position"
+            >
+                Position
+            </button>
+
+
+            <button
+                class="tab active"
+                data-view="gas"
+            >
+                Gas
+            </button>
+
+
+            <button
+                class="tab"
+                data-view="temperature"
+            >
+                Temperature
+            </button>
+
+
+            <button
+                class="tab"
+                data-view="humidity"
+            >
+                Humidity
+            </button>
+
+
+            <button
+                class="tab"
+                data-view="pressure"
+            >
+                Pressure
+            </button>
+
+
+            <button
+                class="tab"
+                data-view="light"
+            >
+                Light
+            </button>
+
+
+            <button
+                class="tab"
+                data-view="logs"
+            >
+                Logs
+            </button>
+
+
+        </nav>
+
+
+
+        <!-- =================================================
+             TOP GRID
+        ================================================== -->
+
+        <section class="top-grid">
+
+
+            <!-- =============================================
+                 LIVE CAMERA
+            ============================================== -->
+
+            <div class="card">
+
+
+                <div class="card-title">
+
+
+                    <span>
+                        Current Image
+                    </span>
+
+
+                    <span class="live-indicator">
+
+                        <span class="live-dot"></span>
+
+                        LIVE
+
+                    </span>
+
+
+                </div>
+
+
+                <div class="camera">
+
+
+                    <img
+                        src="{{ url_for('video_feed') }}"
+                        alt="Live Camera Feed"
+                    >
+
+
+                </div>
+
+
+            </div>
+
+
+
+            <!-- =============================================
+                 GRAPH / POSITION / LOGS
+            ============================================== -->
+
+            <div class="card">
+
+
+                <div
+                    class="card-title"
+                    id="graphTitle"
+                >
+                    Gas Sensor Reading
+                </div>
+
+
+                <div class="graph-container">
+
+
+                    <canvas
+                        id="sensorChart"
+                    >
+                    </canvas>
+
+
+                    <div
+                        id="specialView"
+                        class="special-view"
+                    >
+                    </div>
+
+
+                </div>
+
+
+            </div>
+
+
+        </section>
+
+
+
+        <!-- =================================================
+             TARGET DETECTION
+        ================================================== -->
+
+        <section class="card">
+
+
+            <div class="card-title">
+
+
+                <span>
+                    Detected ArUco Targets
+                </span>
+
+
+                <span
+                    class="last-update"
+                    id="arucoLastUpdate"
+                >
+                    Waiting for detection...
+                </span>
+
+
+            </div>
+
+
+
+            <div class="table-wrapper">
+
+
+                <table class="targets">
+
+
+                    <thead>
+
+
+                        <tr>
+
+                            <th>
+                                Marker ID
+                            </th>
+
+                            <th>
+                                X
+                            </th>
+
+                            <th>
+                                Y
+                            </th>
+
+                            <th>
+                                Z
+                            </th>
+
+                            <th>
+                                Status
+                            </th>
+
+                        </tr>
+
+
+                    </thead>
+
+
+
+                    <tbody id="targetTableBody">
+
+
+                        <tr>
+
+                            <td
+                                colspan="5"
+                                class="empty-table"
+                            >
+                                No ArUco targets currently visible
+                            </td>
+
+                        </tr>
+
+
+                    </tbody>
+
+
+                </table>
+
+
+            </div>
+
+
+        </section>
+
+
+
+        <!-- =================================================
+             SENSOR READINGS
+        ================================================== -->
+
+        <section class="card">
+
+
+            <div class="card-title">
+
+
+                <span>
+                    Live Sensor Readings
+                </span>
+
+
+                <span
+                    class="last-update"
+                    id="lastUpdate"
+                >
+                    Waiting for data...
+                </span>
+
+
+            </div>
+
+
+
+            <div class="readings">
+
+
+                <!-- =========================================
+                     GAS
+                ========================================== -->
+
+                <div class="gauge">
+
+
+                    <div class="meter">
+
+                        <div
+                            class="fill"
+                            id="gasFill"
+                        >
+                        </div>
+
+                    </div>
+
+
+                    <div
+                        class="value"
+                        id="gasValue"
+                    >
+                        --
+                    </div>
+
+
+                    <div class="unit">
+                        Gas
+                    </div>
+
+
+                </div>
+
+
+
+                <!-- =========================================
+                     TEMPERATURE
+                ========================================== -->
+
+                <div class="gauge">
+
+
+                    <div class="meter">
+
+                        <div
+                            class="fill"
+                            id="tempFill"
+                        >
+                        </div>
+
+                    </div>
+
+
+                    <div
+                        class="value"
+                        id="tempValue"
+                    >
+                        --
+                    </div>
+
+
+                    <div class="unit">
+                        Temperature (°C)
+                    </div>
+
+
+                </div>
+
+
+
+                <!-- =========================================
+                     HUMIDITY
+                ========================================== -->
+
+                <div class="gauge">
+
+
+                    <div class="meter">
+
+                        <div
+                            class="fill"
+                            id="humFill"
+                        >
+                        </div>
+
+                    </div>
+
+
+                    <div
+                        class="value"
+                        id="humValue"
+                    >
+                        --
+                    </div>
+
+
+                    <div class="unit">
+                        Humidity (%)
+                    </div>
+
+
+                </div>
+
+
+
+                <!-- =========================================
+                     PRESSURE
+                ========================================== -->
+
+                <div class="gauge">
+
+
+                    <div class="meter">
+
+                        <div
+                            class="fill"
+                            id="pressureFill"
+                        >
+                        </div>
+
+                    </div>
+
+
+                    <div
+                        class="value"
+                        id="pressureValue"
+                    >
+                        --
+                    </div>
+
+
+                    <div class="unit">
+                        Pressure (hPa)
+                    </div>
+
+
+                </div>
+
+
+
+                <!-- =========================================
+                     LIGHT
+                ========================================== -->
+
+                <div class="gauge">
+
+
+                    <div class="meter">
+
+                        <div
+                            class="fill"
+                            id="lightFill"
+                        >
+                        </div>
+
+                    </div>
+
+
+                    <div
+                        class="value"
+                        id="lightValue"
+                    >
+                        --
+                    </div>
+
+
+                    <div class="unit">
+                        Light
+                    </div>
+
+
+                </div>
+
+
+            </div>
+
+
+        </section>
+
+
+    </main>
+
+
+</div>
+
+
+
+<!-- =========================================================
+     CHART.JS
+========================================================= -->
+
+<script
+    src="https://cdn.jsdelivr.net/npm/chart.js">
+</script>
+
+
+
+<!-- =========================================================
+     DASHBOARD
+========================================================= -->
+
+<script
+    src="{{ url_for('static', filename='js/dashboard.js') }}">
+</script>
+
+
+</body>
+
+</html>

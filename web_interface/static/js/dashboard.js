@@ -1,0 +1,2279 @@
+/* =========================================================
+   PAYLOAD WEB INTERFACE
+   dashboard.js
+========================================================= */
+
+
+/* =========================================================
+   CONFIGURATION
+========================================================= */
+
+const UPDATE_INTERVAL_MS = 1000;
+
+const ARUCO_UPDATE_INTERVAL_MS = 500;
+
+const TARGET_UPDATE_INTERVAL_MS = 2000;
+
+const MAX_POINTS = 60;
+
+
+/* =========================================================
+   STATE
+========================================================= */
+
+let currentView = "gas";
+
+let latestData = null;
+
+let lastReadingId = null;
+
+let latestArucoDetections = [];
+
+let capturedTargets = [];
+
+
+const history = {
+
+    gas: [],
+
+    temperature: [],
+
+    humidity: [],
+
+    pressure: [],
+
+    light: []
+
+};
+
+
+const timestamps = [];
+
+const logs = [];
+
+
+/* =========================================================
+   SENSOR CONFIGURATION
+========================================================= */
+
+const sensorConfig = {
+
+    gas: {
+
+        title:
+            "Oxidising Gas Resistance",
+
+        unit:
+            "kΩ",
+
+        min:
+            0,
+
+        max:
+            100
+
+    },
+
+
+    temperature: {
+
+        title:
+            "Temperature",
+
+        unit:
+            "°C",
+
+        min:
+            15,
+
+        max:
+            40
+
+    },
+
+
+    humidity: {
+
+        title:
+            "Humidity",
+
+        unit:
+            "%",
+
+        min:
+            20,
+
+        max:
+            100
+
+    },
+
+
+    pressure: {
+
+        title:
+            "Atmospheric Pressure",
+
+        unit:
+            "hPa",
+
+        min:
+            950,
+
+        max:
+            1050
+
+    },
+
+
+    light: {
+
+        title:
+            "Ambient Light",
+
+        unit:
+            "",
+
+        min:
+            0,
+
+        max:
+            1000
+
+    }
+
+};
+
+
+/* =========================================================
+   CHART
+========================================================= */
+
+const chartCanvas =
+    document.getElementById(
+        "sensorChart"
+    );
+
+
+const chartContext =
+    chartCanvas.getContext(
+        "2d"
+    );
+
+
+const sensorChart =
+    new Chart(
+
+        chartContext,
+
+        {
+
+            type:
+                "line",
+
+
+            data: {
+
+                labels: [],
+
+
+                datasets: [
+
+                    {
+
+                        label:
+                            "Gas Sensor Reading",
+
+                        data:
+                            [],
+
+                        borderWidth:
+                            2,
+
+                        pointRadius:
+                            0,
+
+                        pointHoverRadius:
+                            4,
+
+                        tension:
+                            0.25,
+
+                        fill:
+                            false
+
+                    }
+
+                ]
+
+            },
+
+
+            options: {
+
+                responsive:
+                    true,
+
+                maintainAspectRatio:
+                    false,
+
+                animation:
+                    false,
+
+
+                interaction: {
+
+                    intersect:
+                        false,
+
+                    mode:
+                        "index"
+
+                },
+
+
+                plugins: {
+
+                    legend: {
+
+                        display:
+                            true
+
+                    }
+
+                },
+
+
+                scales: {
+
+                    x: {
+
+                        title: {
+
+                            display:
+                                true,
+
+                            text:
+                                "Time"
+
+                        }
+
+                    },
+
+
+                    y: {
+
+                        title: {
+
+                            display:
+                                true,
+
+                            text:
+                                "Reading"
+
+                        }
+
+                    }
+
+                }
+
+            }
+
+        }
+
+    );
+
+
+/* =========================================================
+   TAB EVENTS
+========================================================= */
+
+document
+    .querySelectorAll(
+        ".tab"
+    )
+    .forEach(
+
+        button => {
+
+            button.addEventListener(
+
+                "click",
+
+                function () {
+
+
+                    document
+                        .querySelectorAll(
+                            ".tab"
+                        )
+                        .forEach(
+
+                            tab => {
+
+                                tab.classList.remove(
+                                    "active"
+                                );
+
+                            }
+
+                        );
+
+
+                    this.classList.add(
+                        "active"
+                    );
+
+
+                    currentView =
+                        this.dataset.view;
+
+
+                    updateView();
+
+                }
+
+            );
+
+        }
+
+    );
+
+
+/* =========================================================
+   UPDATE TAB VIEW
+========================================================= */
+
+function updateView() {
+
+
+    const canvas =
+        document.getElementById(
+            "sensorChart"
+        );
+
+
+    const special =
+        document.getElementById(
+            "specialView"
+        );
+
+
+    const title =
+        document.getElementById(
+            "graphTitle"
+        );
+
+
+    /* -----------------------------------------------------
+       SENSOR GRAPH
+    ----------------------------------------------------- */
+
+    if (
+        sensorConfig[currentView]
+    ) {
+
+
+        canvas.style.display =
+            "block";
+
+
+        special.style.display =
+            "none";
+
+
+        const config =
+            sensorConfig[currentView];
+
+
+        title.textContent =
+            config.title;
+
+
+        sensorChart.data.labels =
+            timestamps;
+
+
+        sensorChart
+            .data
+            .datasets[0]
+            .data =
+            history[currentView];
+
+
+        sensorChart
+            .data
+            .datasets[0]
+            .label =
+            config.title;
+
+
+        sensorChart
+            .options
+            .scales
+            .y
+            .min =
+            config.min;
+
+
+        sensorChart
+            .options
+            .scales
+            .y
+            .max =
+            config.max;
+
+
+        sensorChart
+            .options
+            .scales
+            .y
+            .title
+            .text =
+
+            config.unit
+
+                ? `${config.title} (${config.unit})`
+
+                : config.title;
+
+
+        sensorChart.update();
+
+
+        return;
+
+    }
+
+
+    /* -----------------------------------------------------
+       SPECIAL VIEW
+    ----------------------------------------------------- */
+
+    canvas.style.display =
+        "none";
+
+
+    special.style.display =
+        "block";
+
+
+    /* -----------------------------------------------------
+       POSITION
+    ----------------------------------------------------- */
+
+    if (
+        currentView ===
+        "position"
+    ) {
+
+
+        title.textContent =
+            "Target Position";
+
+
+        renderPositionView();
+
+
+        return;
+
+    }
+
+
+    /* -----------------------------------------------------
+       LOGS
+    ----------------------------------------------------- */
+
+    if (
+        currentView ===
+        "logs"
+    ) {
+
+
+        title.textContent =
+            "System Logs";
+
+
+        renderLogs();
+
+
+        return;
+
+    }
+
+}
+
+
+/* =========================================================
+   POSITION VIEW
+========================================================= */
+
+function renderPositionView() {
+
+
+    const special =
+        document.getElementById(
+            "specialView"
+        );
+
+
+    /*
+     * If an ArUco target is visible and pose estimation
+     * is available, show its position.
+     */
+
+    if (
+        latestArucoDetections.length > 0
+    ) {
+
+
+        const target =
+            latestArucoDetections[0];
+
+
+        const hasPosition =
+
+            target.x_m !== null &&
+            target.x_m !== undefined &&
+
+            target.y_m !== null &&
+            target.y_m !== undefined &&
+
+            target.z_m !== null &&
+            target.z_m !== undefined;
+
+
+        if (
+            hasPosition
+        ) {
+
+
+            special.innerHTML = `
+
+                <div class="position-display">
+
+
+                    <div class="position-item">
+
+                        <div class="position-label">
+
+                            Marker ID
+
+                        </div>
+
+                        <div class="position-value">
+
+                            ArUco ${target.marker_id}
+
+                        </div>
+
+                    </div>
+
+
+                    <div class="position-item">
+
+                        <div class="position-label">
+
+                            X Position
+
+                        </div>
+
+                        <div class="position-value">
+
+                            ${formatCoordinate(target.x_m)}
+
+                        </div>
+
+                    </div>
+
+
+                    <div class="position-item">
+
+                        <div class="position-label">
+
+                            Y Position
+
+                        </div>
+
+                        <div class="position-value">
+
+                            ${formatCoordinate(target.y_m)}
+
+                        </div>
+
+                    </div>
+
+
+                    <div class="position-item">
+
+                        <div class="position-label">
+
+                            Z Position
+
+                        </div>
+
+                        <div class="position-value">
+
+                            ${formatCoordinate(target.z_m)}
+
+                        </div>
+
+                    </div>
+
+
+                    <div class="position-note">
+
+                        Coordinates are relative to the camera.
+                        X is horizontal, Y is vertical and Z
+                        represents distance forward from the
+                        camera.
+
+                    </div>
+
+
+                </div>
+
+            `;
+
+
+            return;
+
+        }
+
+
+        /*
+         * Marker detected but no pose information.
+         */
+
+        special.innerHTML = `
+
+            <div class="position-display">
+
+
+                <div class="position-item">
+
+                    <div class="position-label">
+
+                        Marker ID
+
+                    </div>
+
+                    <div class="position-value">
+
+                        ArUco ${target.marker_id}
+
+                    </div>
+
+                </div>
+
+
+                <div class="position-item">
+
+                    <div class="position-label">
+
+                        Detection
+
+                    </div>
+
+                    <div class="position-value">
+
+                        Marker Visible
+
+                    </div>
+
+                </div>
+
+
+                <div class="position-note">
+
+                    Marker detection is working, but
+                    pose data is not currently available.
+                    Camera calibration and marker size are
+                    required for X/Y/Z position estimation.
+
+                </div>
+
+
+            </div>
+
+        `;
+
+
+        return;
+
+    }
+
+
+    /*
+     * Nothing currently visible.
+     */
+
+    special.innerHTML = `
+
+        <div class="position-display">
+
+
+            <div class="position-item">
+
+                <div class="position-label">
+
+                    ArUco Target
+
+                </div>
+
+                <div class="position-value">
+
+                    No Target Visible
+
+                </div>
+
+            </div>
+
+
+            <div class="position-item">
+
+                <div class="position-label">
+
+                    Camera Source
+
+                </div>
+
+                <div class="position-value">
+
+                    Pi Camera 3
+
+                </div>
+
+            </div>
+
+
+            <div class="position-note">
+
+                Present an ArUco marker to the camera
+                to display its target position.
+
+            </div>
+
+
+        </div>
+
+    `;
+
+}
+
+
+/* =========================================================
+   LOGS
+========================================================= */
+
+function renderLogs() {
+
+
+    const special =
+        document.getElementById(
+            "specialView"
+        );
+
+
+    if (
+        logs.length === 0
+    ) {
+
+
+        special.innerHTML = `
+
+            <div class="log-entry">
+
+                Waiting for system data...
+
+            </div>
+
+        `;
+
+
+        return;
+
+    }
+
+
+    special.innerHTML =
+
+        logs
+            .slice()
+            .reverse()
+            .map(
+
+                log => `
+
+                    <div class="log-entry">
+
+                        ${log}
+
+                    </div>
+
+                `
+
+            )
+            .join("");
+
+}
+
+
+/* =========================================================
+   HELPERS
+========================================================= */
+
+function clamp(
+    value,
+    minimum,
+    maximum
+) {
+
+
+    return Math.min(
+
+        maximum,
+
+        Math.max(
+            minimum,
+            value
+        )
+
+    );
+
+}
+
+
+function formatTimestamp(
+    timestamp
+) {
+
+
+    const date =
+        new Date(
+            timestamp * 1000
+        );
+
+
+    return date.toLocaleTimeString(
+
+        [],
+
+        {
+
+            hour:
+                "2-digit",
+
+            minute:
+                "2-digit",
+
+            second:
+                "2-digit"
+
+        }
+
+    );
+
+}
+
+
+/*
+ * Formats an ArUco coordinate.
+ */
+
+function formatCoordinate(
+    value
+) {
+
+
+    if (
+        value === null ||
+        value === undefined
+    ) {
+
+        return "—";
+
+    }
+
+
+    const number =
+        Number(value);
+
+
+    if (
+        Number.isNaN(number)
+    ) {
+
+        return "—";
+
+    }
+
+
+    return (
+        number >= 0
+            ? "+"
+            : ""
+    ) +
+    number.toFixed(3) +
+    " m";
+
+}
+
+
+/* =========================================================
+   SENSOR GAUGES
+========================================================= */
+
+function updateGauges(
+    data
+) {
+
+
+    document
+        .getElementById(
+            "gasValue"
+        )
+        .textContent =
+
+        Number(
+            data.gas
+        ).toFixed(0);
+
+
+    document
+        .getElementById(
+            "tempValue"
+        )
+        .textContent =
+
+        Number(
+            data.temperature
+        ).toFixed(1);
+
+
+    document
+        .getElementById(
+            "humValue"
+        )
+        .textContent =
+
+        Number(
+            data.humidity
+        ).toFixed(1);
+
+
+    document
+        .getElementById(
+            "pressureValue"
+        )
+        .textContent =
+
+        Number(
+            data.pressure
+        ).toFixed(1);
+
+
+    document
+        .getElementById(
+            "lightValue"
+        )
+        .textContent =
+
+        Number(
+            data.light
+        ).toFixed(0);
+
+
+    /* -----------------------------------------------------
+       GAS
+    ----------------------------------------------------- */
+
+    document
+        .getElementById(
+            "gasFill"
+        )
+        .style
+        .height =
+
+        clamp(
+
+            data.gas /
+            20000 *
+            100,
+
+            0,
+
+            100
+
+        ) + "%";
+
+
+    /* -----------------------------------------------------
+       TEMPERATURE
+    ----------------------------------------------------- */
+
+    document
+        .getElementById(
+            "tempFill"
+        )
+        .style
+        .height =
+
+        clamp(
+
+            data.temperature /
+            40 *
+            100,
+
+            0,
+
+            100
+
+        ) + "%";
+
+
+    /* -----------------------------------------------------
+       HUMIDITY
+    ----------------------------------------------------- */
+
+    document
+        .getElementById(
+            "humFill"
+        )
+        .style
+        .height =
+
+        clamp(
+
+            data.humidity,
+
+            0,
+
+            100
+
+        ) + "%";
+
+
+    /* -----------------------------------------------------
+       PRESSURE
+    ----------------------------------------------------- */
+
+    document
+        .getElementById(
+            "pressureFill"
+        )
+        .style
+        .height =
+
+        clamp(
+
+            (
+                (
+                    data.pressure -
+                    950
+                )
+                /
+                100
+            )
+            *
+            100,
+
+            0,
+
+            100
+
+        ) + "%";
+
+
+    /* -----------------------------------------------------
+       LIGHT
+    ----------------------------------------------------- */
+
+    document
+        .getElementById(
+            "lightFill"
+        )
+        .style
+        .height =
+
+        clamp(
+
+            data.light /
+            1000 *
+            100,
+
+            0,
+
+            100
+
+        ) + "%";
+
+}
+
+
+/* =========================================================
+   STORE SENSOR READING
+========================================================= */
+
+function storeReading(
+    data
+) {
+
+
+    /*
+     * Prevent duplicate database readings.
+     */
+
+    if (
+        data.id !== undefined &&
+        data.id !== null
+    ) {
+
+
+        if (
+            data.id ===
+            lastReadingId
+        ) {
+
+            return false;
+
+        }
+
+
+        lastReadingId =
+            data.id;
+
+    }
+
+
+    timestamps.push(
+
+        formatTimestamp(
+            data.timestamp
+        )
+
+    );
+
+
+    history.gas.push(
+
+        Number(
+            data.gas
+        )
+
+    );
+
+
+    history.temperature.push(
+
+        Number(
+            data.temperature
+        )
+
+    );
+
+
+    history.humidity.push(
+
+        Number(
+            data.humidity
+        )
+
+    );
+
+
+    history.pressure.push(
+
+        Number(
+            data.pressure
+        )
+
+    );
+
+
+    history.light.push(
+
+        Number(
+            data.light
+        )
+
+    );
+
+
+    /*
+     * Database keeps everything.
+     *
+     * Browser graph only displays the newest
+     * MAX_POINTS samples.
+     */
+
+    while (
+        timestamps.length >
+        MAX_POINTS
+    ) {
+
+
+        timestamps.shift();
+
+
+        Object
+            .values(
+                history
+            )
+            .forEach(
+
+                sensorHistory => {
+
+                    sensorHistory.shift();
+
+                }
+
+            );
+
+    }
+
+
+    return true;
+
+}
+
+
+/* =========================================================
+   SENSOR LOG
+========================================================= */
+
+function addSensorLog(
+    data
+) {
+
+
+    const time =
+        formatTimestamp(
+            data.timestamp
+        );
+
+
+    const entry =
+
+        `[${time}] SENSOR | ` +
+
+        `T=${Number(data.temperature).toFixed(1)}°C | ` +
+
+        `H=${Number(data.humidity).toFixed(1)}% | ` +
+
+        `P=${Number(data.pressure).toFixed(1)} hPa | ` +
+
+        `Gas=${Number(data.gas).toFixed(0)} | ` +
+
+        `Light=${Number(data.light).toFixed(0)}`;
+
+
+    logs.push(
+        entry
+    );
+
+
+    trimLogs();
+
+}
+
+
+/* =========================================================
+   ARUCO LOG
+========================================================= */
+
+function addArucoLog(
+    detections
+) {
+
+
+    if (
+        detections.length === 0
+    ) {
+
+        return;
+
+    }
+
+
+    const time =
+        new Date()
+            .toLocaleTimeString();
+
+
+    const markerList =
+        detections
+            .map(
+
+                target =>
+                    target.marker_id
+
+            )
+            .join(", ");
+
+
+    logs.push(
+
+        `[${time}] ARUCO | Visible marker(s): ${markerList}`
+
+    );
+
+
+    trimLogs();
+
+}
+
+
+/* =========================================================
+   TRIM LOG
+========================================================= */
+
+function trimLogs() {
+
+
+    while (
+        logs.length >
+        100
+    ) {
+
+        logs.shift();
+
+    }
+
+}
+
+
+/* =========================================================
+   LAST SENSOR UPDATE
+========================================================= */
+
+function updateTimestamp(
+    timestamp
+) {
+
+
+    document
+        .getElementById(
+            "lastUpdate"
+        )
+        .textContent =
+
+        "Updated " +
+        formatTimestamp(
+            timestamp
+        );
+
+}
+
+
+/* =========================================================
+   LOAD SENSOR HISTORY
+========================================================= */
+
+async function loadSensorHistory() {
+
+
+    try {
+
+
+        const response =
+            await fetch(
+
+                "/api/sensors/history",
+
+                {
+
+                    cache:
+                        "no-store"
+
+                }
+
+            );
+
+
+        if (
+            !response.ok
+        ) {
+
+
+            throw new Error(
+
+                "Unable to load sensor history"
+
+            );
+
+        }
+
+
+        const data =
+            await response.json();
+
+
+        timestamps.length =
+            0;
+
+
+        Object
+            .values(
+                history
+            )
+            .forEach(
+
+                sensorHistory => {
+
+                    sensorHistory.length =
+                        0;
+
+                }
+
+            );
+
+
+        lastReadingId =
+            null;
+
+
+        data.forEach(
+
+            reading => {
+
+
+                timestamps.push(
+
+                    formatTimestamp(
+                        reading.timestamp
+                    )
+
+                );
+
+
+                history.gas.push(
+
+                    Number(
+                        reading.gas
+                    )
+
+                );
+
+
+                history.temperature.push(
+
+                    Number(
+                        reading.temperature
+                    )
+
+                );
+
+
+                history.humidity.push(
+
+                    Number(
+                        reading.humidity
+                    )
+
+                );
+
+
+                history.pressure.push(
+
+                    Number(
+                        reading.pressure
+                    )
+
+                );
+
+
+                history.light.push(
+
+                    Number(
+                        reading.light
+                    )
+
+                );
+
+
+                addSensorLog(
+                    reading
+                );
+
+
+                if (
+                    reading.id !== undefined &&
+                    reading.id !== null
+                ) {
+
+                    lastReadingId =
+                        reading.id;
+
+                }
+
+            }
+
+        );
+
+
+        while (
+            timestamps.length >
+            MAX_POINTS
+        ) {
+
+
+            timestamps.shift();
+
+
+            Object
+                .values(
+                    history
+                )
+                .forEach(
+
+                    sensorHistory => {
+
+                        sensorHistory.shift();
+
+                    }
+
+                );
+
+        }
+
+
+        if (
+            data.length > 0
+        ) {
+
+
+            latestData =
+                data[
+                    data.length - 1
+                ];
+
+
+            updateGauges(
+                latestData
+            );
+
+
+            updateTimestamp(
+                latestData.timestamp
+            );
+
+        }
+
+
+        updateView();
+
+
+        console.log(
+
+            `Loaded ${data.length} retained sensor readings`
+
+        );
+
+    }
+
+
+    catch (
+        error
+    ) {
+
+
+        console.error(
+
+            "Sensor history error:",
+
+            error
+
+        );
+
+    }
+
+}
+
+
+/* =========================================================
+   LATEST SENSOR DATA
+========================================================= */
+
+async function updateSensors() {
+
+
+    try {
+
+
+        const response =
+            await fetch(
+
+                "/api/sensors",
+
+                {
+
+                    cache:
+                        "no-store"
+
+                }
+
+            );
+
+
+        if (
+            !response.ok
+        ) {
+
+
+            throw new Error(
+
+                "Sensor API unavailable"
+
+            );
+
+        }
+
+
+        const data =
+            await response.json();
+
+
+        latestData =
+            data;
+
+
+        const added =
+            storeReading(
+                data
+            );
+
+
+        updateGauges(
+            data
+        );
+
+
+        updateTimestamp(
+            data.timestamp
+        );
+
+
+        if (
+            added
+        ) {
+
+            addSensorLog(
+                data
+            );
+
+        }
+
+
+        /* -------------------------------------------------
+           SYSTEM ONLINE
+        ------------------------------------------------- */
+
+        const status =
+            document.getElementById(
+                "systemStatus"
+            );
+
+
+        status.textContent =
+            "● System Online";
+
+
+        status.style.color =
+            "#cfe7d3";
+
+
+        /* -------------------------------------------------
+           UPDATE ACTIVE VIEW
+        ------------------------------------------------- */
+
+        if (
+            sensorConfig[
+                currentView
+            ]
+        ) {
+
+            updateView();
+
+        }
+
+
+        if (
+            currentView ===
+            "logs"
+        ) {
+
+            renderLogs();
+
+        }
+
+    }
+
+
+    catch (
+        error
+    ) {
+
+
+        console.error(
+
+            "Sensor API error:",
+
+            error
+
+        );
+
+
+        const status =
+            document.getElementById(
+                "systemStatus"
+            );
+
+
+        status.textContent =
+            "● Sensor Connection Lost";
+
+
+        status.style.color =
+            "#ff9b9b";
+
+    }
+
+}
+
+
+/* =========================================================
+   GET CURRENT ARUCO DETECTIONS
+========================================================= */
+
+async function updateArucoTargets() {
+
+
+    try {
+
+
+        const response =
+            await fetch(
+
+                "/api/aruco",
+
+                {
+
+                    cache:
+                        "no-store"
+
+                }
+
+            );
+
+
+        if (
+            !response.ok
+        ) {
+
+
+            throw new Error(
+
+                "ArUco API unavailable"
+
+            );
+
+        }
+
+
+        const detections =
+            await response.json();
+
+
+        latestArucoDetections =
+            detections;
+
+
+        renderTargetTable(
+            detections
+        );
+
+
+        /*
+         * If Position tab is open,
+         * update it immediately.
+         */
+
+        if (
+            currentView ===
+            "position"
+        ) {
+
+            renderPositionView();
+
+        }
+
+
+        const status =
+            document.getElementById(
+                "arucoStatus"
+            );
+
+
+        status.textContent =
+            "Active";
+
+
+        status.style.color =
+            "#2ba84a";
+
+
+        document
+            .getElementById(
+                "arucoLastUpdate"
+            )
+            .textContent =
+
+            detections.length > 0
+
+                ? `${detections.length} target(s) visible`
+
+                : "No target visible";
+
+    }
+
+
+    catch (
+        error
+    ) {
+
+
+        console.error(
+
+            "ArUco API error:",
+
+            error
+
+        );
+
+
+        const status =
+            document.getElementById(
+                "arucoStatus"
+            );
+
+
+        status.textContent =
+            "Offline";
+
+
+        status.style.color =
+            "#d64545";
+
+
+        document
+            .getElementById(
+                "arucoLastUpdate"
+            )
+            .textContent =
+            "ArUco unavailable";
+
+    }
+
+}
+
+
+/* =========================================================
+   TARGET TABLE
+========================================================= */
+
+function renderTargetTable(
+    detections
+) {
+
+
+    const table =
+        document.getElementById(
+            "targetTableBody"
+        );
+
+
+    if (
+        detections.length === 0
+    ) {
+
+
+        table.innerHTML = `
+
+            <tr>
+
+                <td
+                    colspan="5"
+                    class="empty-table"
+                >
+
+                    No ArUco targets currently visible
+
+                </td>
+
+            </tr>
+
+        `;
+
+
+        return;
+
+    }
+
+
+    table.innerHTML =
+        detections
+            .map(
+
+                detection => `
+
+                    <tr>
+
+
+                        <td class="marker-id">
+
+                            ArUco ${detection.marker_id}
+
+                        </td>
+
+
+                        <td class="coordinate">
+
+                            ${formatCoordinate(detection.x_m)}
+
+                        </td>
+
+
+                        <td class="coordinate">
+
+                            ${formatCoordinate(detection.y_m)}
+
+                        </td>
+
+
+                        <td class="coordinate">
+
+                            ${formatCoordinate(detection.z_m)}
+
+                        </td>
+
+
+                        <td>
+
+                            <span class="detected-status">
+
+                                Visible
+
+                            </span>
+
+                        </td>
+
+
+                    </tr>
+
+                `
+
+            )
+            .join("");
+
+}
+
+
+/* =========================================================
+   LOAD CAPTURED TARGET IMAGES
+========================================================= */
+
+async function updateTargetImages() {
+
+
+    try {
+
+
+        const response =
+            await fetch(
+
+                "/api/targets",
+
+                {
+
+                    cache:
+                        "no-store"
+
+                }
+
+            );
+
+
+        if (
+            !response.ok
+        ) {
+
+
+            throw new Error(
+
+                "Target image API unavailable"
+
+            );
+
+        }
+
+
+        const targets =
+            await response.json();
+
+
+        /*
+         * Determine whether any new unique
+         * targets have appeared.
+         */
+
+        const oldIds =
+            new Set(
+
+                capturedTargets.map(
+
+                    target =>
+                        target.marker_id
+
+                )
+
+            );
+
+
+        targets.forEach(
+
+            target => {
+
+
+                if (
+                    !oldIds.has(
+                        target.marker_id
+                    )
+                ) {
+
+
+                    const time =
+                        new Date()
+                            .toLocaleTimeString();
+
+
+                    logs.push(
+
+                        `[${time}] TARGET | Captured new marker ${target.marker_id}`
+
+                    );
+
+
+                    trimLogs();
+
+                }
+
+            }
+
+        );
+
+
+        capturedTargets =
+            targets;
+
+
+        renderTargetImages(
+            targets
+        );
+
+    }
+
+
+    catch (
+        error
+    ) {
+
+
+        console.error(
+
+            "Target image API error:",
+
+            error
+
+        );
+
+    }
+
+}
+
+
+/* =========================================================
+   RENDER CAPTURED TARGET IMAGES
+========================================================= */
+
+function renderTargetImages(
+    targets
+) {
+
+
+    const container =
+        document.getElementById(
+            "targetImages"
+        );
+
+
+    const count =
+        document.getElementById(
+            "targetCount"
+        );
+
+
+    count.textContent =
+        targets.length;
+
+
+    if (
+        targets.length === 0
+    ) {
+
+
+        container.innerHTML = `
+
+            <div class="no-targets">
+
+                No targets captured
+
+            </div>
+
+        `;
+
+
+        return;
+
+    }
+
+
+    container.innerHTML =
+        targets
+            .map(
+
+                target => `
+
+                    <div class="target-capture">
+
+
+                        <img
+
+                            src="${target.image}?v=${target.marker_id}"
+
+                            alt="ArUco ${target.marker_id}"
+
+                        >
+
+
+                        <div class="target-capture-info">
+
+
+                            <span class="target-capture-id">
+
+                                ArUco ${target.marker_id}
+
+                            </span>
+
+
+                            <span class="target-capture-status">
+
+                                Captured
+
+                            </span>
+
+
+                        </div>
+
+
+                    </div>
+
+                `
+
+            )
+            .join("");
+
+}
+
+
+/* =========================================================
+   START DASHBOARD
+========================================================= */
+
+async function startDashboard() {
+
+
+    /*
+     * Load historical sensor data first.
+     */
+
+    await loadSensorHistory();
+
+
+    /*
+     * Get latest sensor state.
+     */
+
+    await updateSensors();
+
+
+    /*
+     * Get current ArUco detections.
+     */
+
+    await updateArucoTargets();
+
+
+    /*
+     * Load previously captured unique targets.
+     */
+
+    await updateTargetImages();
+
+
+    /*
+     * Sensor updates.
+     */
+
+    setInterval(
+
+        updateSensors,
+
+        UPDATE_INTERVAL_MS
+
+    );
+
+
+    /*
+     * ArUco detection updates.
+     */
+
+    setInterval(
+
+        updateArucoTargets,
+
+        ARUCO_UPDATE_INTERVAL_MS
+
+    );
+
+
+    /*
+     * Unique target image updates.
+     */
+
+    setInterval(
+
+        updateTargetImages,
+
+        TARGET_UPDATE_INTERVAL_MS
+
+    );
+
+}
+
+
+/* =========================================================
+   START
+========================================================= */
+
+startDashboard();
