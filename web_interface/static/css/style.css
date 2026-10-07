@@ -399,6 +399,24 @@ aside h3 {
 }
 
 
+.target-capture-placeholder {
+    min-height: 90px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #111;
+    color: #ddd;
+    font-size: 12px;
+}
+
+.target-capture-position {
+    padding: 0 9px 9px;
+    background: #fafbfc;
+    color: var(--muted);
+    font-size: 10px;
+    line-height: 1.4;
+}
+
 .target-capture-info {
 
     display: flex;

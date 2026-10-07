@@ -5,11 +5,18 @@ import time
 
 class ValveStateTracker:
     """
-    Converts frame-by-frame YOLO valve detections into a stable
-    subsystem-level OPEN/CLOSED valve state.
+    Converts frame-by-frame YOLO valve detections into a
+    stable subsystem-level OPEN/CLOSED state.
 
-    The confirmed state only changes when enough recent observations
-    support the new state.
+    A valve state is confirmed only after the same state has
+    been detected for the required number of consecutive
+    valid frames.
+
+    Missing detections or a conflicting valve state reset
+    the current confirmation sequence.
+
+    The previously confirmed state is deliberately retained
+    when this happens.
     """
 
     OPEN_STATE = "open"
@@ -39,13 +46,25 @@ class ValveStateTracker:
                 "1 and history_size."
             )
 
-        self.open_class = str(open_class)
-        self.closed_class = str(closed_class)
+        self.open_class = str(
+            open_class
+        )
 
-        self.history_size = int(history_size)
-        self.min_confirmations = int(min_confirmations)
+        self.closed_class = str(
+            closed_class
+        )
 
-        self.min_confidence = float(min_confidence)
+        self.history_size = int(
+            history_size
+        )
+
+        self.min_confirmations = int(
+            min_confirmations
+        )
+
+        self.min_confidence = float(
+            min_confidence
+        )
 
         self.visibility_timeout = float(
             visibility_timeout
@@ -79,10 +98,12 @@ class ValveStateTracker:
         current_time=None
     ):
         """
-        Process the latest YOLO detections.
+        Process the latest frame of YOLO detections.
 
-        If more than one valve detection exists in the frame,
-        the highest-confidence valid valve detection is used.
+        The highest-confidence valid valve detection is used.
+
+        The same valve state must then occur in consecutive
+        valid frames before it becomes confirmed.
         """
 
         if current_time is None:
@@ -92,17 +113,27 @@ class ValveStateTracker:
             yolo_results
         )
 
+        # -------------------------------------------------
+        # No valve detected in this frame.
+        #
+        # Break the consecutive confirmation chain, but
+        # retain any previously confirmed subsystem state.
+        # -------------------------------------------------
+
         if candidate is None:
+
+            self.history.clear()
+
+            self.latest_raw_state = None
+            self.latest_raw_confidence = None
+
             return
 
         state, result = candidate
 
         # -------------------------------------------------
-        # Clear old temporal evidence after a long gap.
-        #
-        # The previous confirmed state is deliberately
-        # retained, but new observations must build fresh
-        # evidence before changing it.
+        # If there has been a long gap since the previous
+        # detection, discard any partial evidence.
         # -------------------------------------------------
 
         if self.last_seen_monotonic is not None:
@@ -118,6 +149,28 @@ class ValveStateTracker:
             ):
                 self.history.clear()
 
+        # -------------------------------------------------
+        # Consecutive-state requirement
+        #
+        # If the new detection disagrees with the current
+        # evidence sequence, start a new sequence using the
+        # new state.
+        # -------------------------------------------------
+
+        if self.history:
+
+            previous_state = (
+                self.history[-1]["state"]
+            )
+
+            if state != previous_state:
+
+                self.history.clear()
+
+        # -------------------------------------------------
+        # Record current observation
+        # -------------------------------------------------
+
         self.last_seen_monotonic = (
             current_time
         )
@@ -130,7 +183,9 @@ class ValveStateTracker:
             )
         )
 
-        self.latest_raw_state = state
+        self.latest_raw_state = (
+            state
+        )
 
         self.latest_raw_confidence = float(
             result.confidence
@@ -138,12 +193,20 @@ class ValveStateTracker:
 
         self.history.append(
             {
-                "state": state,
-                "confidence": float(
-                    result.confidence
-                )
+                "state":
+                    state,
+
+                "confidence":
+                    float(
+                        result.confidence
+                    )
             }
         )
+
+        # -------------------------------------------------
+        # Check whether the current consecutive sequence is
+        # long enough to confirm the valve state.
+        # -------------------------------------------------
 
         self._evaluate_confirmation()
 
@@ -155,7 +218,6 @@ class ValveStateTracker:
         self,
         yolo_results
     ):
-
         candidates = []
 
         for result in yolo_results:
@@ -175,14 +237,18 @@ class ValveStateTracker:
                 == self.open_class
             ):
 
-                state = self.OPEN_STATE
+                state = (
+                    self.OPEN_STATE
+                )
 
             elif (
                 result.class_name
                 == self.closed_class
             ):
 
-                state = self.CLOSED_STATE
+                state = (
+                    self.CLOSED_STATE
+                )
 
             else:
                 continue
@@ -204,115 +270,83 @@ class ValveStateTracker:
         )
 
     # =====================================================
-    # Confirmation logic
+    # Consecutive confirmation
     # =====================================================
 
-    def _evaluate_confirmation(self):
+    def _evaluate_confirmation(
+        self
+    ):
+        if not self.history:
+            return
 
-        counts = {
-            self.OPEN_STATE: 0,
-            self.CLOSED_STATE: 0
-        }
+        current_state = (
+            self.history[-1]["state"]
+        )
 
-        confidence_values = {
-            self.OPEN_STATE: [],
-            self.CLOSED_STATE: []
-        }
+        # Because the history is cleared whenever the state
+        # changes, every entry currently in the history
+        # should support the same state.
 
-        for observation in self.history:
+        consecutive_count = (
+            len(self.history)
+        )
 
-            state = observation["state"]
+        if (
+            consecutive_count
+            < self.min_confirmations
+        ):
+            return
 
-            counts[state] += 1
-
-            confidence_values[state].append(
-                observation["confidence"]
-            )
-
-        eligible_states = [
-            state
-            for state, count
-            in counts.items()
-            if count >= self.min_confirmations
+        confidence_values = [
+            observation["confidence"]
+            for observation
+            in self.history
         ]
 
-        if eligible_states:
+        average_confidence = (
+            sum(confidence_values)
+            / len(confidence_values)
+        )
 
-            def score(state):
+        # -------------------------------------------------
+        # Only change the confirmation timestamp when the
+        # actual confirmed valve state changes.
+        # -------------------------------------------------
 
-                values = (
-                    confidence_values[state]
-                )
+        if (
+            current_state
+            != self.confirmed_state
+        ):
 
-                average_confidence = (
-                    sum(values) / len(values)
-                )
-
-                return (
-                    counts[state],
-                    average_confidence
-                )
-
-            selected_state = max(
-                eligible_states,
-                key=score
+            self.confirmed_state = (
+                current_state
             )
 
-            # Only record a new confirmation timestamp
-            # when the actual confirmed state changes.
+            self.confirmed_timestamp = (
+                self.last_seen_timestamp
+            )
 
-            if (
-                selected_state
-                != self.confirmed_state
-            ):
+        # Keep confidence updated as new consecutive
+        # supporting observations arrive.
 
-                self.confirmed_state = (
-                    selected_state
-                )
-
-                self.confirmed_timestamp = (
-                    self.last_seen_timestamp
-                )
-
-        # -------------------------------------------------
-        # Update confidence supporting current confirmed
-        # state, even if the state did not just change.
-        # -------------------------------------------------
-
-        if self.confirmed_state is not None:
-
-            matching_confidences = [
-                observation["confidence"]
-                for observation
-                in self.history
-                if (
-                    observation["state"]
-                    == self.confirmed_state
-                )
-            ]
-
-            if matching_confidences:
-
-                self.confirmed_confidence = (
-                    sum(
-                        matching_confidences
-                    )
-                    / len(
-                        matching_confidences
-                    )
-                )
+        self.confirmed_confidence = (
+            average_confidence
+        )
 
     # =====================================================
-    # State output
+    # Public state
     # =====================================================
 
     def get_state(
         self,
         current_time=None
     ):
-
         if current_time is None:
             current_time = time.monotonic()
+
+        # -------------------------------------------------
+        # Visibility
+        # -------------------------------------------------
 
         if self.last_seen_monotonic is None:
 
@@ -332,21 +366,19 @@ class ValveStateTracker:
                 <= self.visibility_timeout
             )
 
-        if self.confirmed_state is None:
+        # -------------------------------------------------
+        # Current consecutive support
+        # -------------------------------------------------
 
-            support_count = 0
+        if self.history:
+
+            support_count = (
+                len(self.history)
+            )
 
         else:
 
-            support_count = sum(
-                1
-                for observation
-                in self.history
-                if (
-                    observation["state"]
-                    == self.confirmed_state
-                )
-            )
+            support_count = 0
 
         return {
             "ever_detected":

@@ -12,6 +12,8 @@ const UPDATE_INTERVAL_MS = 1000;
 
 const ARUCO_UPDATE_INTERVAL_MS = 500;
 
+const TARGET_UPDATE_INTERVAL_MS = 1000;
+
 const MAX_POINTS = 60;
 
 
@@ -1990,121 +1992,102 @@ function renderTargetTable(
 ========================================================= */
 
 async function updateTargetImages() {
+    const container = document.getElementById("targetImages");
+    const countElement = document.getElementById("targetCount");
 
+    if (!container) {
+        console.error("Could not find #targetImages");
+        return;
+    }
 
     try {
+        const response = await fetch("/api/targets", {
+            cache: "no-store"
+        });
 
-
-        const response =
-            await fetch(
-
-                "/api/targets",
-
-                {
-
-                    cache:
-                        "no-store"
-
-                }
-
-            );
-
-
-        if (
-            !response.ok
-        ) {
-
-
-            throw new Error(
-
-                "Target image API unavailable"
-
-            );
-
+        if (!response.ok) {
+            throw new Error(`HTTP ${response.status}`);
         }
 
+        const targets = await response.json();
 
-        const targets =
-            await response.json();
+        console.log("Detected targets:", targets);
+
+        if (countElement) {
+            countElement.textContent = targets.length;
+        }
+
+        if (!targets || targets.length === 0) {
+            container.innerHTML = `
+                <div class="target-empty">
+                    No targets detected yet.
+                </div>
+            `;
+            return;
+        }
+
+        container.innerHTML = targets.map(target => {
+
+            const markerId = target.marker_id;
+
+            const x = Number(target.x_m).toFixed(3);
+            const y = Number(target.y_m).toFixed(3);
+            const z = Number(target.z_m).toFixed(3);
+
+            // Cache-busting ensures the newest capture is displayed
+            const imageUrl =
+                `${target.image}?t=${Date.now()}`;
+
+            return `
+                <div class="target-card">
+
+                    <div class="target-card-header">
+                        <strong>ArUco ${markerId}</strong>
+                    </div>
+
+                    <img
+                        class="target-capture"
+                        src="${imageUrl}"
+                        alt="ArUco ${markerId} detection"
+                        onerror="console.error('Failed to load target image:', this.src)"
+                    >
+
+                    <div class="target-info">
+                        <div>
+                            <strong>Last seen:</strong>
+                            ${target.last_seen_iso || "Unknown"}
+                        </div>
+
+                        <div>
+                            <strong>Position:</strong>
+                            X ${x} m,
+                            Y ${y} m,
+                            Z ${z} m
+                        </div>
+                    </div>
+
+                </div>
+            `;
+        }).join("");
+
+    } catch (error) {
+        console.error("Target image API error:", error);
+
+        container.innerHTML = `
+            <div class="target-empty">
+                Unable to load detected targets.
+            </div>
+        `;
+    }
+}
 
 
-        /*
-         * Determine whether any new unique
-         * targets have appeared.
-         */
-
-        const oldIds =
-            new Set(
-
-                capturedTargets.map(
-
-                    target =>
-                        target.marker_id
-
-                )
-
-            );
-
-
-        targets.forEach(
-
-            target => {
-
-
-                if (
-                    !oldIds.has(
-                        target.marker_id
-                    )
-                ) {
-
-
-                    const time =
-                        new Date()
-                            .toLocaleTimeString();
-
-
-                    logs.push(
-
-                        `[${time}] TARGET | Captured new marker ${target.marker_id}`
-
-                    );
-
-
-                    trimLogs();
-
-                }
-
-            }
-
-        );
-
-
-        capturedTargets =
-            targets;
-
-
-        renderTargetImages(
-            targets
-        );
-
+function formatLastSeen(timestamp) {
+    if (!timestamp) {
+        return "--";
     }
 
-
-    catch (
-        error
-    ) {
-
-
-        console.error(
-
-            "Target image API error:",
-
-            error
-
-        );
-
-    }
-
+    return new Date(timestamp * 1000).toLocaleTimeString();
 }
 
 
@@ -2163,13 +2146,16 @@ function renderTargetImages(
                     <div class="target-capture">
 
 
-                        <img
-
-                            src="${target.image}?v=${target.marker_id}"
-
-                            alt="ArUco ${target.marker_id}"
-
-                        >
+                        ${target.image ? `
+                            <img
+                                src="${target.image}?v=${target.last_seen || target.marker_id}"
+                                alt="ArUco ${target.marker_id}"
+                            >
+                        ` : `
+                            <div class="target-capture-placeholder">
+                                Detection recorded
+                            </div>
+                        `}
 
 
                         <div class="target-capture-info">
@@ -2184,13 +2170,18 @@ function renderTargetImages(
 
                             <span class="target-capture-status">
 
-                                Captured
+                                Last seen ${formatLastSeen(target.last_seen)}
 
                             </span>
 
 
                         </div>
 
+                        <div class="target-capture-position">
+                            X ${formatCoordinate(target.x_m)} &nbsp;
+                            Y ${formatCoordinate(target.y_m)} &nbsp;
+                            Z ${formatCoordinate(target.z_m)}
+                        </div>
 
                     </div>
 
@@ -2230,6 +2221,12 @@ async function startDashboard() {
     await updateArucoTargets();
 
     /*
+     * Load retained last-seen target detections.
+     */
+
+    await updateTargetImages();
+
+    /*
      * Sensor updates.
      */
 
@@ -2253,6 +2250,26 @@ async function startDashboard() {
         ARUCO_UPDATE_INTERVAL_MS
 
     );
+
+    /*
+     * Refresh retained target cards.
+     */
+
+    setInterval(
+
+        updateTargetImages,
+
+        TARGET_UPDATE_INTERVAL_MS
+
+    );
+
+    document.addEventListener("DOMContentLoaded", () => {
+
+    updateTargetImages();
+
+    setInterval(updateTargetImages, 1000);
+
+});
 }
 
 

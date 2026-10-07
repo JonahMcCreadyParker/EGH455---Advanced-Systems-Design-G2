@@ -22,6 +22,18 @@ from src.gauge.gauge_reading_tracker import GaugeReadingTracker
 
 from src.interface.taip_web_payload import TaipWebPayload
 
+from src.drill.drill_sequence import drill_sequence
+
+from src.drill.drill_trigger_controller import (
+    DrillTriggerController
+)
+
+# def drill_sequence():
+
+#     print(
+#         "*** TEST DRILL SEQUENCE CALLED ***"
+#     )
+
 
 class TaipRuntime:
     """
@@ -154,6 +166,43 @@ class TaipRuntime:
                 ]
             )
         )
+
+
+        # =================================================
+        # Drilling mechanism
+        # =================================================
+
+        self.drill_pressure_threshold_bar = (
+            2.0
+        )
+
+        self.drill_required_consecutive_readings = (
+            3
+        )
+
+        self.drill_controller = (
+            DrillTriggerController(
+                drill_function=
+                    drill_sequence,
+
+                pressure_threshold_bar=
+                    self.drill_pressure_threshold_bar,
+
+                required_consecutive_readings=
+                    self.drill_required_consecutive_readings
+            )
+        )
+
+        # IMPORTANT:
+        #
+        # This must eventually come from the subsystem/
+        # mission logic that confirms the UAV has landed.
+        #
+        # Keep False for normal operation until that signal
+        # is properly integrated.
+
+        self.landing_confirmed = False
+
 
         # =================================================
         # Flask / networking
@@ -444,6 +493,23 @@ class TaipRuntime:
                     "boundary=frame"
                 )
             )
+
+
+        # =====================================================
+        # Drill
+        # =====================================================
+
+        @self.app.route(
+            "/api/drill"
+        )
+        def api_drill():
+
+            return jsonify(
+                self.drill_controller
+                .get_state()
+            )
+
+
 
         # -------------------------------------------------
         # Health
@@ -1153,6 +1219,18 @@ class TaipRuntime:
                         .get_gauge_state(
                             current_time
                         )
+                    )
+
+                    # -------------------------------------
+                    # Drilling trigger
+                    # -------------------------------------
+
+                    self.drill_controller.update(
+                        gauge_state=
+                            gauge_state,
+
+                        landing_confirmed=
+                            self.landing_confirmed
                     )
 
                     # -------------------------------------
