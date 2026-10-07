@@ -309,10 +309,12 @@ document
             // Update browser content
             updateView();
 
-            // Update physical Enviro+ LCD
-            await setPhysicalDisplay(
-                currentView
-            );
+            // Historical Data is web-only.
+            if (currentView !== "historical") {
+                await setPhysicalDisplay(
+                    currentView
+                );
+            }
         });
 
     });
@@ -340,6 +342,20 @@ function updateView() {
         document.getElementById(
             "graphTitle"
         );
+
+
+    const liveDashboard = document.getElementById("liveDashboardView");
+    const historicalDashboard = document.getElementById("historicalDashboardView");
+
+    if (currentView === "historical") {
+        liveDashboard.style.display = "none";
+        historicalDashboard.classList.add("active");
+        loadHistoricalVideos();
+        return;
+    }
+
+    liveDashboard.style.display = "grid";
+    historicalDashboard.classList.remove("active");
 
 
     /* -----------------------------------------------------
@@ -2361,6 +2377,196 @@ function renderTargetImages(
             .join("");
 
 }
+
+
+
+/* =========================================================
+   HISTORICAL DATA
+========================================================= */
+let historicalVideos = [];
+let selectedHistoricalVideo = null;
+let historicalChart = null;
+let historicalSensorRequestTimer = null;
+
+function historicalDate(ts) {
+    if (!ts) return "--";
+    const d = new Date(ts);
+    return Number.isNaN(d.getTime()) ? ts : d.toLocaleString();
+}
+
+function historicalClock(ts) {
+    if (!ts) return "--:--:--";
+    const d = new Date(ts);
+    return Number.isNaN(d.getTime()) ? "--:--:--" : d.toLocaleTimeString();
+}
+
+function historicalValue(v, decimals=1) {
+    return v === null || v === undefined || Number.isNaN(Number(v))
+        ? "--" : Number(v).toFixed(decimals);
+}
+
+async function loadHistoricalVideos() {
+    const select = document.getElementById("historicalRecordingSelect");
+    const status = document.getElementById("historicalStatus");
+
+    try {
+        const response = await fetch("/api/history/videos", {cache:"no-store"});
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        historicalVideos = await response.json();
+
+        if (!historicalVideos.length) {
+            select.innerHTML = '<option value="">No completed recordings available</option>';
+            status.textContent = "No recordings available";
+            return;
+        }
+
+        const old = select.value;
+        select.innerHTML = historicalVideos.map(v =>
+            `<option value="${v.id}">${historicalDate(v.start_timestamp)} (${Number(v.duration).toFixed(0)} s)</option>`
+        ).join("");
+
+        if (historicalVideos.some(v => String(v.id) === String(old))) select.value = old;
+
+        const video = historicalVideos.find(v => String(v.id) === String(select.value));
+        if (!selectedHistoricalVideo || !video || selectedHistoricalVideo.id !== video.id) {
+            await selectHistoricalVideo(video);
+        }
+
+        status.textContent = `${historicalVideos.length} recording(s) available`;
+    } catch (error) {
+        console.error("Historical video list error:", error);
+        status.textContent = "Unable to load recordings";
+    }
+}
+
+async function selectHistoricalVideo(video) {
+    if (!video) return;
+    selectedHistoricalVideo = video;
+
+    document.getElementById("historicalStartTime").textContent = historicalDate(video.start_timestamp);
+    document.getElementById("historicalEndTime").textContent = historicalDate(video.end_timestamp);
+    document.getElementById("historicalPlaybackTime").textContent = historicalDate(video.start_timestamp);
+    document.getElementById("historicalCurrentTimestamp").textContent = historicalClock(video.start_timestamp);
+
+    const player = document.getElementById("historicalVideo");
+    player.pause();
+    player.src = video.url;
+    player.load();
+
+    await loadHistoricalSensorRange(video);
+    await updateHistoricalSensorForPlayback();
+}
+
+async function loadHistoricalSensorRange(video) {
+    try {
+        const response = await fetch(
+            `/api/history/sensors?start=${encodeURIComponent(video.start_timestamp)}&end=${encodeURIComponent(video.end_timestamp)}`,
+            {cache:"no-store"}
+        );
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const readings = await response.json();
+        renderHistoricalChart(readings);
+        document.getElementById("historicalRangeLabel").textContent =
+            `${readings.length} sensor sample(s)`;
+    } catch (error) {
+        console.error("Historical sensor range error:", error);
+        document.getElementById("historicalRangeLabel").textContent = "Sensor history unavailable";
+    }
+}
+
+function renderHistoricalChart(readings) {
+    const canvas = document.getElementById("historicalSensorChart");
+    const labels = readings.map(r => historicalClock(r.timestamp));
+    const datasets = [
+        ["Temperature (°C)","temperature"],
+        ["Humidity (%)","humidity"],
+        ["Pressure (hPa)","pressure"],
+        ["Light","light"],
+        ["Gas (kΩ)","gas"]
+    ].map(([label,key]) => ({
+        label,
+        data: readings.map(r => r[key]),
+        borderWidth:2,
+        pointRadius:0,
+        tension:.2,
+        fill:false
+    }));
+
+    if (historicalChart) historicalChart.destroy();
+    historicalChart = new Chart(canvas.getContext("2d"), {
+        type:"line",
+        data:{labels,datasets},
+        options:{
+            responsive:true,
+            maintainAspectRatio:false,
+            animation:false,
+            interaction:{intersect:false,mode:"index"},
+            scales:{
+                x:{title:{display:true,text:"Time"}},
+                y:{title:{display:true,text:"Sensor Reading"}}
+            }
+        }
+    });
+}
+
+function historicalPlaybackTimestamp() {
+    if (!selectedHistoricalVideo) return null;
+    const start = new Date(selectedHistoricalVideo.start_timestamp);
+    if (Number.isNaN(start.getTime())) return null;
+    const player = document.getElementById("historicalVideo");
+    return new Date(start.getTime() + player.currentTime * 1000);
+}
+
+async function updateHistoricalSensorForPlayback() {
+    const playback = historicalPlaybackTimestamp();
+    if (!playback) return;
+
+    // Keep timestamp in local-time-shaped ISO form to match SQLite records.
+    const pad = n => String(n).padStart(2,"0");
+    const timestamp =
+        `${playback.getFullYear()}-${pad(playback.getMonth()+1)}-${pad(playback.getDate())}` +
+        `T${pad(playback.getHours())}:${pad(playback.getMinutes())}:${pad(playback.getSeconds())}`;
+
+    document.getElementById("historicalPlaybackTime").textContent = historicalDate(timestamp);
+    document.getElementById("historicalCurrentTimestamp").textContent = historicalClock(timestamp);
+
+    try {
+        const response = await fetch(
+            `/api/history/sensors/at?timestamp=${encodeURIComponent(timestamp)}`,
+            {cache:"no-store"}
+        );
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const r = await response.json();
+
+        document.getElementById("historicalTemperature").textContent = historicalValue(r.temperature);
+        document.getElementById("historicalPressure").textContent = historicalValue(r.pressure);
+        document.getElementById("historicalHumidity").textContent = historicalValue(r.humidity);
+        document.getElementById("historicalLight").textContent = historicalValue(r.light);
+        document.getElementById("historicalGas").textContent = historicalValue(r.gas);
+        document.getElementById("historicalSensorTimestamp").textContent =
+            `Reading ${historicalClock(r.timestamp)}`;
+    } catch (error) {
+        console.error("Historical playback sensor error:", error);
+        document.getElementById("historicalSensorTimestamp").textContent = "Sensor reading unavailable";
+    }
+}
+
+function scheduleHistoricalPlaybackUpdate() {
+    clearTimeout(historicalSensorRequestTimer);
+    historicalSensorRequestTimer = setTimeout(updateHistoricalSensorForPlayback, 120);
+}
+
+document.getElementById("historicalRecordingSelect")?.addEventListener("change", async e => {
+    const video = historicalVideos.find(v => String(v.id) === String(e.target.value));
+    await selectHistoricalVideo(video);
+});
+
+document.getElementById("refreshHistoricalRecordings")?.addEventListener("click", loadHistoricalVideos);
+
+const historicalVideoElement = document.getElementById("historicalVideo");
+historicalVideoElement?.addEventListener("timeupdate", scheduleHistoricalPlaybackUpdate);
+historicalVideoElement?.addEventListener("seeked", updateHistoricalSensorForPlayback);
+historicalVideoElement?.addEventListener("loadedmetadata", updateHistoricalSensorForPlayback);
 
 
 /* =========================================================

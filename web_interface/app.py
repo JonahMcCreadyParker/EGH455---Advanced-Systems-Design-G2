@@ -1,4 +1,4 @@
-from flask import Flask, Response, render_template, jsonify, request, send_from_directory
+from flask import Flask, Response, render_template, jsonify, request, send_from_directory, abort
 
 import sqlite3
 
@@ -20,6 +20,8 @@ import os
 import cv2
 import numpy as np
 from datetime import datetime
+from collections import deque
+from statistics import median
 
 from history.history_logger import (
     initialise_database,
@@ -307,29 +309,130 @@ initialise_database()
 
 def sensor_task():
 
+    recent_readings = deque(
+        maxlen=5
+    )
+
     while True:
 
         try:
 
-            # Read current Enviro+ sensor values
             reading = sensors.get_readings()
 
-            # =================================================
-            # EXISTING LIVE DATA
-            # =================================================
 
-            # Save to existing short-term in-memory history
-            save_reading(reading)
+            # =============================================
+            # BUILD INITIAL BASELINE
+            # =============================================
 
-            # Update LCD/display
-            display.update_sensor_data(reading)
+            if len(recent_readings) < 5:
 
-            # =================================================
-            # HISTORICAL DATABASE
-            # =================================================
+                recent_readings.append(
+                    reading
+                )
 
-            # Save one permanent historical record per second
-            log_sensor_data(reading)
+                print(
+                    "Sensor baseline:",
+                    len(recent_readings),
+                    "/5"
+                )
+
+                time.sleep(1)
+
+                continue
+
+
+            # =============================================
+            # CALCULATE RECENT MEDIANS
+            # =============================================
+
+            temp_median = median(
+                r["temperature"]
+                for r in recent_readings
+            )
+
+            humidity_median = median(
+                r["humidity"]
+                for r in recent_readings
+            )
+
+            pressure_median = median(
+                r["pressure"]
+                for r in recent_readings
+            )
+
+            gas_median = median(
+                r["gas"]
+                for r in recent_readings
+            )
+
+
+            # =============================================
+            # DETECT TRANSIENT
+            # =============================================
+
+            invalid_reading = (
+
+                abs(
+                    reading["temperature"]
+                    - temp_median
+                ) > 3.0
+
+                or
+
+                abs(
+                    reading["humidity"]
+                    - humidity_median
+                ) > 10.0
+
+                or
+
+                abs(
+                    reading["pressure"]
+                    - pressure_median
+                ) > 10.0
+
+                or
+
+                abs(
+                    reading["gas"]
+                    - gas_median
+                ) > 20.0
+
+            )
+
+
+            if invalid_reading:
+
+                print(
+                    "Rejected sensor transient:",
+                    reading
+                )
+
+                time.sleep(1)
+
+                continue
+
+
+            # =============================================
+            # ACCEPT READING
+            # =============================================
+
+            recent_readings.append(
+                reading
+            )
+
+            save_reading(
+                reading
+            )
+
+            display.update_sensor_data(
+                reading
+            )
+
+            log_sensor_data(
+                reading
+            )
+
 
         except Exception as error:
 
@@ -337,7 +440,7 @@ def sensor_task():
                 f"Sensor error: {error}"
             )
 
-        # One sensor sample per second
+
         time.sleep(1)
 
 
@@ -774,6 +877,28 @@ def historical_video_file(filename):
         HISTORICAL_VIDEO_DIR,
         filename
     )
+@app.before_request
+def block_mobile_devices():
+
+    user_agent = request.headers.get(
+        "User-Agent",
+        ""
+    ).lower()
+
+    mobile_devices = [
+        "iphone",
+        "ipad",
+        "ipod",
+        "android",
+        "mobile"
+    ]
+
+    if any(
+        device in user_agent
+        for device in mobile_devices
+    ):
+        abort(403)
+
 
 # =========================================================
 # START

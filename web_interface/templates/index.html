@@ -263,10 +263,15 @@
                 Logs
             </button>
 
+            <button class="tab" data-view="historical">
+                Historical Data
+            </button>
 
         </nav>
 
 
+
+        <div id="liveDashboardView">
 
         <!-- =================================================
              TOP GRID
@@ -661,6 +666,68 @@
 
         </section>
 
+        </div>
+
+        <section id="historicalDashboardView" class="historical-dashboard">
+
+            <div class="card">
+                <div class="card-title">
+                    <span>Historical Data</span>
+                    <span class="last-update" id="historicalStatus">Select a recording</span>
+                </div>
+                <div class="historical-controls">
+                    <label for="historicalRecordingSelect">Recording</label>
+                    <select id="historicalRecordingSelect">
+                        <option value="">Loading recordings...</option>
+                    </select>
+                    <button type="button" id="refreshHistoricalRecordings" class="historical-refresh-button">
+                        Refresh
+                    </button>
+                </div>
+            </div>
+
+            <div class="historical-grid">
+                <div class="card">
+                    <div class="card-title">
+                        <span>Recorded Video</span>
+                        <span class="last-update" id="historicalCurrentTimestamp">--:--:--</span>
+                    </div>
+                    <div class="historical-video-container">
+                        <video id="historicalVideo" controls preload="metadata"></video>
+                    </div>
+                    <div class="historical-video-meta">
+                        <div><span>Started</span><strong id="historicalStartTime">--</strong></div>
+                        <div><span>Current time</span><strong id="historicalPlaybackTime">--</strong></div>
+                        <div><span>Ended</span><strong id="historicalEndTime">--</strong></div>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-title">
+                        <span>Sensor Data at Playback Time</span>
+                        <span class="last-update" id="historicalSensorTimestamp">No reading selected</span>
+                    </div>
+                    <div class="historical-readings">
+                        <div class="historical-reading"><span>Temperature</span><strong id="historicalTemperature">--</strong><small>°C</small></div>
+                        <div class="historical-reading"><span>Pressure</span><strong id="historicalPressure">--</strong><small>hPa</small></div>
+                        <div class="historical-reading"><span>Humidity</span><strong id="historicalHumidity">--</strong><small>%</small></div>
+                        <div class="historical-reading"><span>Light</span><strong id="historicalLight">--</strong></div>
+                        <div class="historical-reading"><span>Gas</span><strong id="historicalGas">--</strong><small>kΩ</small></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-title">
+                    <span>Sensor History for Selected Recording</span>
+                    <span class="last-update" id="historicalRangeLabel">No recording selected</span>
+                </div>
+                <div class="historical-chart-container">
+                    <canvas id="historicalSensorChart"></canvas>
+                </div>
+            </div>
+
+        </section>
 
     </main>
 

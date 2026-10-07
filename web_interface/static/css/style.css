@@ -1207,3 +1207,29 @@ main {
     font-size: 14px;
     line-height: 1.6;
 }
+/* =========================================================
+   HISTORICAL DATA
+========================================================= */
+#liveDashboardView { display:grid; gap:16px; }
+.historical-dashboard { display:none; gap:16px; }
+.historical-dashboard.active { display:grid; }
+.historical-controls { display:flex; align-items:center; gap:12px; padding:16px; flex-wrap:wrap; }
+.historical-controls label { font-size:13px; font-weight:700; }
+.historical-controls select { flex:1; min-width:260px; padding:9px 10px; border:1px solid var(--border); border-radius:6px; background:white; color:var(--text); }
+.historical-refresh-button { padding:9px 14px; border:1px solid var(--accent); border-radius:6px; background:var(--accent); color:white; cursor:pointer; }
+.historical-grid { display:grid; grid-template-columns:minmax(420px,1.35fr) minmax(320px,.65fr); gap:16px; }
+.historical-video-container { background:#111; min-height:390px; display:flex; align-items:center; justify-content:center; }
+.historical-video-container video { width:100%; max-height:520px; display:block; background:#111; }
+.historical-video-meta { display:grid; grid-template-columns:repeat(3,1fr); gap:1px; background:var(--border); border-top:1px solid var(--border); }
+.historical-video-meta>div { padding:12px 14px; background:#fafbfc; }
+.historical-video-meta span { display:block; color:var(--muted); font-size:11px; margin-bottom:4px; }
+.historical-video-meta strong { font-size:13px; }
+.historical-readings { display:grid; grid-template-columns:repeat(2,minmax(120px,1fr)); gap:12px; padding:16px; }
+.historical-reading { border:1px solid var(--border); border-radius:8px; padding:16px; background:#f6f8fa; }
+.historical-reading span { display:block; color:var(--muted); font-size:12px; margin-bottom:7px; }
+.historical-reading strong { font-size:24px; }
+.historical-reading small { color:var(--muted); margin-left:3px; }
+.historical-chart-container { height:360px; padding:16px; }
+.historical-chart-container canvas { width:100%!important; height:100%!important; }
+@media(max-width:1000px){.historical-grid{grid-template-columns:1fr;}}
+@media(max-width:600px){.historical-readings,.historical-video-meta{grid-template-columns:1fr;}.historical-controls select{min-width:100%;}}
