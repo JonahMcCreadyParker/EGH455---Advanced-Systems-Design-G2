@@ -1171,3 +1171,39 @@ main {
     }
 
 }
+
+/* =========================================================
+   DETECTED TARGETS
+========================================================= */
+
+.target-card {
+    width: 100%;
+    max-width: 420px;
+    margin-bottom: 16px;
+}
+
+.target-capture {
+    display: block;
+
+    width: 100%;
+    max-width: 400px;
+    height: 225px;
+
+    object-fit: contain;
+
+    margin-top: 10px;
+    margin-bottom: 10px;
+
+    border-radius: 8px;
+
+    background: #111;
+}
+
+.target-card-header {
+    margin-bottom: 6px;
+}
+
+.target-info {
+    font-size: 14px;
+    line-height: 1.6;
+}

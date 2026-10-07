@@ -1991,7 +1991,10 @@ function renderTargetTable(
    LOAD CAPTURED TARGET IMAGES
 ========================================================= */
 
+let lastTargetState = "";
+
 async function updateTargetImages() {
+
     const container = document.getElementById("targetImages");
     const countElement = document.getElementById("targetCount");
 
@@ -2001,6 +2004,7 @@ async function updateTargetImages() {
     }
 
     try {
+
         const response = await fetch("/api/targets", {
             cache: "no-store"
         });
@@ -2013,71 +2017,237 @@ async function updateTargetImages() {
 
         console.log("Detected targets:", targets);
 
+
+        // =====================================================
+        // TARGET COUNT
+        // =====================================================
+
         if (countElement) {
             countElement.textContent = targets.length;
         }
 
+
+        // =====================================================
+        // NO TARGETS
+        // =====================================================
+
         if (!targets || targets.length === 0) {
+
             container.innerHTML = `
                 <div class="target-empty">
                     No targets detected yet.
                 </div>
             `;
+
+            lastTargetState = "";
+
             return;
         }
 
+
+        // =====================================================
+        // ONLY REDRAW WHEN DETECTIONS CHANGE
+        // =====================================================
+
+        const state = JSON.stringify(
+            targets.map(target => ({
+                type: target.type,
+                id: target.marker_id,
+                last_seen: target.last_seen || target.last_seen_iso
+            }))
+        );
+
+        if (state === lastTargetState) {
+            return;
+        }
+
+        lastTargetState = state;
+
+
+        // =====================================================
+        // BUILD TARGET CARDS
+        // =====================================================
+
         container.innerHTML = targets.map(target => {
 
-            const markerId = target.marker_id;
+            // -------------------------------------------------
+            // ARUCO
+            // -------------------------------------------------
 
-            const x = Number(target.x_m).toFixed(3);
-            const y = Number(target.y_m).toFixed(3);
-            const z = Number(target.z_m).toFixed(3);
+            if (target.type === "aruco" || target.marker_id !== undefined) {
 
-            // Cache-busting ensures the newest capture is displayed
-            const imageUrl =
-                `${target.image}?t=${Date.now()}`;
+                const markerId = target.marker_id;
 
-            return `
-                <div class="target-card">
+                const x = Number(target.x_m).toFixed(3);
+                const y = Number(target.y_m).toFixed(3);
+                const z = Number(target.z_m).toFixed(3);
 
-                    <div class="target-card-header">
-                        <strong>ArUco ${markerId}</strong>
-                    </div>
+                const imageUrl =
+                    `${target.image}?v=${target.last_seen}`;
 
-                    <img
-                        class="target-capture"
-                        src="${imageUrl}"
-                        alt="ArUco ${markerId} detection"
-                        onerror="console.error('Failed to load target image:', this.src)"
-                    >
+                return `
+                    <div class="target-card">
 
-                    <div class="target-info">
-                        <div>
-                            <strong>Last seen:</strong>
-                            ${target.last_seen_iso || "Unknown"}
+                        <div class="target-card-header">
+                            <strong>ArUco ${markerId}</strong>
                         </div>
 
-                        <div>
-                            <strong>Position:</strong>
-                            X ${x} m,
-                            Y ${y} m,
-                            Z ${z} m
-                        </div>
-                    </div>
+                        <img
+                            class="target-capture"
+                            src="${imageUrl}"
+                            alt="ArUco ${markerId} detection"
+                        >
 
-                </div>
-            `;
+                        <div class="target-info">
+
+                            <div>
+                                <strong>Last seen:</strong>
+                                ${target.last_seen_iso || "Unknown"}
+                            </div>
+
+                            <div>
+                                <strong>Position:</strong>
+                                X ${x} m,
+                                Y ${y} m,
+                                Z ${z} m
+                            </div>
+
+                        </div>
+
+                    </div>
+                `;
+            }
+
+
+            // -------------------------------------------------
+            // VALVE
+            // -------------------------------------------------
+
+            if (target.type === "valve") {
+
+                const confidence =
+                    target.confidence != null
+                        ? `${(target.confidence * 100).toFixed(1)}%`
+                        : "Unknown";
+
+                const state =
+                    target.state
+                        ? target.state.charAt(0).toUpperCase() +
+                          target.state.slice(1)
+                        : "Unknown";
+
+                const imageUrl =
+                    `${target.image}?v=${encodeURIComponent(
+                        target.last_seen_iso || ""
+                    )}`;
+
+                return `
+                    <div class="target-card">
+
+                        <div class="target-card-header">
+                            <strong>Valve</strong>
+                        </div>
+
+                        <img
+                            class="target-capture"
+                            src="${imageUrl}"
+                            alt="Valve detection"
+                        >
+
+                        <div class="target-info">
+
+                            <div>
+                                <strong>State:</strong>
+                                ${state}
+                            </div>
+
+                            <div>
+                                <strong>Confidence:</strong>
+                                ${confidence}
+                            </div>
+
+                            <div>
+                                <strong>Last seen:</strong>
+                                ${target.last_seen_iso || "Unknown"}
+                            </div>
+
+                        </div>
+
+                    </div>
+                `;
+            }
+
+
+            // -------------------------------------------------
+            // PRESSURE GAUGE
+            // -------------------------------------------------
+
+            if (target.type === "gauge") {
+
+                const pressure =
+                    target.pressure_bar != null
+                        ? `${Number(target.pressure_bar).toFixed(2)} bar`
+                        : "Unknown";
+
+                const confidence =
+                    target.confidence != null
+                        ? `${(target.confidence * 100).toFixed(1)}%`
+                        : "Unknown";
+
+                const imageUrl =
+                    `${target.image}?v=${encodeURIComponent(
+                        target.last_seen_iso || ""
+                    )}`;
+
+                return `
+                    <div class="target-card">
+
+                        <div class="target-card-header">
+                            <strong>Pressure Gauge</strong>
+                        </div>
+
+                        <img
+                            class="target-capture"
+                            src="${imageUrl}"
+                            alt="Pressure gauge detection"
+                        >
+
+                        <div class="target-info">
+
+                            <div>
+                                <strong>Pressure:</strong>
+                                ${pressure}
+                            </div>
+
+                            <div>
+                                <strong>Confidence:</strong>
+                                ${confidence}
+                            </div>
+
+                            <div>
+                                <strong>Last seen:</strong>
+                                ${target.last_seen_iso || "Unknown"}
+                            </div>
+
+                        </div>
+
+                    </div>
+                `;
+            }
+
+
+            return "";
+
         }).join("");
 
-    } catch (error) {
-        console.error("Target image API error:", error);
 
-        container.innerHTML = `
-            <div class="target-empty">
-                Unable to load detected targets.
-            </div>
-        `;
+    } catch (error) {
+
+        console.error(
+            "Target image API error:",
+            error
+        );
+
     }
 }
 
