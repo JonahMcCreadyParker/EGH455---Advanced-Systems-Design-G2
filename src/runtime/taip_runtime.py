@@ -28,6 +28,8 @@ from src.drill.drill_trigger_controller import (
     DrillTriggerController
 )
 
+from src.motion.stationary_detector import StationaryDetector
+
 # def drill_sequence():
 
 #     print(
@@ -347,6 +349,19 @@ class TaipRuntime:
             None
         )
 
+        # =====================================================
+        # Camera-based stationary detection
+        # =====================================================
+
+        self.stationary_detector = StationaryDetector(
+            required_stationary_seconds=2.0,
+            motion_threshold_px=0.75,
+            analysis_width=320,
+            analysis_height=240,
+            min_tracked_points=20,
+            max_frame_gap_seconds=0.5
+        )
+
         # =================================================
         # Flask routes
         # =================================================
@@ -524,6 +539,14 @@ class TaipRuntime:
                 self._get_health_state()
             )
 
+        @self.app.route(
+            "/api/motion"
+        )
+        def api_motion():
+
+            return jsonify(
+                self.stationary_detector.get_state()
+            )
         # -------------------------------------------------
         # Official Web-Vis data
         # -------------------------------------------------
@@ -1179,6 +1202,17 @@ class TaipRuntime:
                     current_time = (
                         time.monotonic()
                     )
+
+
+                    # -------------------------------------
+                    # Camera motion / stationary detection
+                    # -------------------------------------
+
+                    motion_state = self.stationary_detector.update(
+                        frame=frame,
+                        current_time=current_time
+                    )
+
 
                     # -------------------------------------
                     # ArUco
