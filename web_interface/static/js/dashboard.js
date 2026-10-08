@@ -33,6 +33,10 @@ const history = {
 
     gas: [],
 
+    gas_reducing: [],
+
+    gas_nh3: [],
+
     temperature: [],
 
     humidity: [],
@@ -69,6 +73,18 @@ const sensorConfig = {
         max:
             100
 
+    },
+
+
+    gas_reducing: {
+        title: "Reducing Gas Resistance",
+        unit: "kΩ"
+    },
+
+
+    gas_nh3: {
+        title: "NH3 Gas Resistance",
+        unit: "kΩ"
     },
 
 
@@ -868,6 +884,48 @@ function clamp(
 }
 
 
+function setGaugeText(id, value, decimals) {
+    const element = document.getElementById(id)
+
+    if (!element) {
+        return
+    }
+
+    element.textContent =
+        value === null || value === undefined
+            ? "--"
+            : Number(value).toFixed(decimals)
+}
+
+function setText(id, text) {
+    const element = document.getElementById(id)
+
+    if (element) {
+        element.textContent = text
+    }
+}
+
+function updateGasChannels(data) {
+
+    setGaugeText("gasReducingValue", data.gas_reducing, 0)
+    setGaugeText("gasNh3Value", data.gas_nh3, 0)
+
+    const reducingFill = document.getElementById("gasReducingFill")
+    const nh3Fill = document.getElementById("gasNh3Fill")
+
+    if (reducingFill) {
+        reducingFill.style.height =
+            clamp(data.gas_reducing / 1000 * 100, 0, 100) + "%"
+    }
+
+    if (nh3Fill) {
+        nh3Fill.style.height =
+            clamp(data.gas_nh3 / 1000 * 100, 0, 100) + "%"
+    }
+
+}
+
+
 function formatTimestamp(
     timestamp
 ) {
@@ -1022,7 +1080,7 @@ function updateGauges(
         clamp(
 
             data.gas /
-            20000 *
+            100 *
             100,
 
             0,
@@ -1132,6 +1190,9 @@ function updateGauges(
 
         ) + "%";
 
+
+    updateGasChannels(data);
+
 }
 
 
@@ -1179,49 +1240,13 @@ function storeReading(
     );
 
 
-    history.gas.push(
-
-        Number(
-            data.gas
+    Object.keys(history).forEach(key => {
+        history[key].push(
+            data[key] === null || data[key] === undefined
+                ? null
+                : Number(data[key])
         )
-
-    );
-
-
-    history.temperature.push(
-
-        Number(
-            data.temperature
-        )
-
-    );
-
-
-    history.humidity.push(
-
-        Number(
-            data.humidity
-        )
-
-    );
-
-
-    history.pressure.push(
-
-        Number(
-            data.pressure
-        )
-
-    );
-
-
-    history.light.push(
-
-        Number(
-            data.light
-        )
-
-    );
+    })
 
 
     /*
@@ -1471,49 +1496,13 @@ async function loadSensorHistory() {
                 );
 
 
-                history.gas.push(
-
-                    Number(
-                        reading.gas
+                Object.keys(history).forEach(key => {
+                    history[key].push(
+                        reading[key] === null || reading[key] === undefined
+                            ? null
+                            : Number(reading[key])
                     )
-
-                );
-
-
-                history.temperature.push(
-
-                    Number(
-                        reading.temperature
-                    )
-
-                );
-
-
-                history.humidity.push(
-
-                    Number(
-                        reading.humidity
-                    )
-
-                );
-
-
-                history.pressure.push(
-
-                    Number(
-                        reading.pressure
-                    )
-
-                );
-
-
-                history.light.push(
-
-                    Number(
-                        reading.light
-                    )
-
-                );
+                })
 
 
                 addSensorLog(

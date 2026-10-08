@@ -2,6 +2,8 @@ import sqlite3
 import os
 from datetime import datetime
 
+from sensors.database import add_missing_columns
+
 
 BASE_DIR = os.path.dirname(
     os.path.abspath(__file__)
@@ -38,6 +40,8 @@ def initialise_database():
         )
     """)
 
+    add_missing_columns(connection, "sensor_history")
+
     connection.commit()
     connection.close()
 
@@ -68,9 +72,15 @@ def log_sensor_data(sensor_data):
             humidity,
             light,
             gas,
-            proximity
+            proximity,
+            gas_reducing,
+            gas_nh3,
+            gas_ratio_oxidising,
+            gas_ratio_reducing,
+            gas_ratio_nh3,
+            gas_status
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             timestamp,
@@ -79,7 +89,13 @@ def log_sensor_data(sensor_data):
             sensor_data.get("humidity"),
             sensor_data.get("light"),
             sensor_data.get("gas"),
-            sensor_data.get("proximity")
+            sensor_data.get("proximity"),
+            sensor_data.get("gas_reducing"),
+            sensor_data.get("gas_nh3"),
+            sensor_data.get("gas_ratio_oxidising"),
+            sensor_data.get("gas_ratio_reducing"),
+            sensor_data.get("gas_ratio_nh3"),
+            sensor_data.get("gas_status")
         )
     )
 
