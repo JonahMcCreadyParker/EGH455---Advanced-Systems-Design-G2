@@ -18,9 +18,9 @@ GAS_WARMUP_SECONDS = 300
 # Fixed clean-air baseline (R0) in ohms. Leave as None to use the
 # baseline calibrated from the dashboard.
 HARDCODED_R0_OHMS = {
-    "oxidising": None,
-    "reducing": None,
-    "nh3": None
+    "oxidising": 21000.0,
+    "reducing": 269925.9,
+    "nh3": 222733.0
 }
 
 CHANNELS = ("oxidising", "reducing", "nh3")
