@@ -32,3 +32,7 @@ web_interface/sensor_data.db
 # Ignore everything in target_captures but keep the folder structure via .gitkeep
 web_interface/static/target_captures/*
 !web_interface/static/target_captures/.gitkeep
+
+# Historical Databases
+web_interface/history/historical.db
+web_interface/history/video/

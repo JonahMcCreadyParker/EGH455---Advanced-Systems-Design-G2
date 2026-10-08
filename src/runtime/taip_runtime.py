@@ -1,6 +1,7 @@
 from pathlib import Path
 import threading
 import time
+import os
 
 import cv2
 import numpy as np
@@ -22,7 +23,8 @@ from src.gauge.gauge_reading_tracker import GaugeReadingTracker
 
 from src.interface.taip_web_payload import TaipWebPayload
 
-from src.drill.drill_sequence import drill_sequence
+# from src.drill.drill_sequence import drill_sequence
+
 
 from src.drill.drill_trigger_controller import (
     DrillTriggerController
@@ -30,11 +32,32 @@ from src.drill.drill_trigger_controller import (
 
 from src.motion.stationary_detector import StationaryDetector
 
-# def drill_sequence():
+def dry_run_drill_sequence():
+    """
+    Temporary simulated drill sequence.
 
-#     print(
-#         "*** TEST DRILL SEQUENCE CALLED ***"
-#     )
+    No GPIO access and no physical servo movement.
+    """
+
+    print(
+        "\n*** DRY RUN: DRILL WOULD HAVE ACTIVATED ***\n",
+        flush=True
+    )
+
+
+
+def physical_drill_sequence():
+    """
+    Executes the real drilling mechanism.
+
+    The hardware module is imported only when this
+    function is called.
+    """
+    from src.drill.drill_sequence import drill_sequence
+
+    drill_sequence()
+
+
 
 
 class TaipRuntime:
@@ -182,28 +205,31 @@ class TaipRuntime:
             3
         )
 
-        self.drill_controller = (
-            DrillTriggerController(
-                drill_function=
-                    drill_sequence,
+        # =================================================
+        # Drill execution mode
+        # =================================================
 
-                pressure_threshold_bar=
-                    self.drill_pressure_threshold_bar,
-
-                required_consecutive_readings=
-                    self.drill_required_consecutive_readings
-            )
+        self.physical_drill_armed = (
+            os.environ.get("TAIP_DRILL_ARMED", "0") == "1"
         )
 
-        # IMPORTANT:
-        #
-        # This must eventually come from the subsystem/
-        # mission logic that confirms the UAV has landed.
-        #
-        # Keep False for normal operation until that signal
-        # is properly integrated.
+        selected_drill_function = (
+            physical_drill_sequence
+            if self.physical_drill_armed
+            else dry_run_drill_sequence
+        )
 
-        self.landing_confirmed = False
+        print(
+            "Drilling mode:",
+            "PHYSICAL" if self.physical_drill_armed else "DRY RUN",
+            flush=True
+        )
+
+        self.drill_controller = DrillTriggerController(
+            drill_function=selected_drill_function,
+            pressure_threshold_bar=2.0,
+            required_consecutive_readings=3
+        )
 
 
         # =================================================
@@ -1256,15 +1282,21 @@ class TaipRuntime:
                     )
 
                     # -------------------------------------
-                    # Drilling trigger
+                    # Camera-based stationary confirmation
+                    # -------------------------------------
+
+                    camera_stationary = (
+                        motion_state["stationary_confirmed"]
+                        and motion_state["status"] == "stationary"
+                    )
+
+                    # -------------------------------------
+                    # Drilling trigger - DRY RUN ONLY
                     # -------------------------------------
 
                     self.drill_controller.update(
-                        gauge_state=
-                            gauge_state,
-
-                        landing_confirmed=
-                            self.landing_confirmed
+                        gauge_state=gauge_state,
+                        landing_confirmed=camera_stationary
                     )
 
                     # -------------------------------------

@@ -627,6 +627,30 @@ def taip_data():
             "error": "TAIP unavailable"
         }), 503
 
+@app.route("/api/taip/motion")
+def taip_motion():
+
+    try:
+
+        response = requests.get(
+            f"{TAIP_BASE_URL}/api/motion",
+            timeout=1.0
+        )
+
+        response.raise_for_status()
+
+        return jsonify(
+            response.json()
+        )
+
+    except requests.RequestException:
+
+        return jsonify({
+            "service": "Motion Status",
+            "status": "offline - not available",
+            # "camera_active": False
+        }), 503
+
 @app.route("/api/taip/health")
 def taip_health():
 
