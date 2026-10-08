@@ -1964,7 +1964,7 @@ async function updateMotionStatus() {
         ) {
 
             status.textContent = "Stationary";
-            status.style.color = "#cfe7d3";
+            status.style.color = "#2ba84a";
 
         } else {
 
@@ -1976,7 +1976,7 @@ async function updateMotionStatus() {
             status.textContent =
                 String(motion ?? "Active");
 
-            status.style.color = "#cfe7d3";
+            status.style.color = "#2ba84a";
         }
 
     } catch (error) {
