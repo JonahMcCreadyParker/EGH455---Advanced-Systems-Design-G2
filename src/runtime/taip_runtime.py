@@ -120,7 +120,7 @@ class TaipRuntime:
         # =================================================
 
         self.aruco_dictionary = (
-            "DICT_4X4_50"
+            "DICT_5X5_50"
         )
 
         self.marker_size_m = (
