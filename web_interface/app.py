@@ -877,28 +877,6 @@ def historical_video_file(filename):
         HISTORICAL_VIDEO_DIR,
         filename
     )
-@app.before_request
-def block_mobile_devices():
-
-    user_agent = request.headers.get(
-        "User-Agent",
-        ""
-    ).lower()
-
-    mobile_devices = [
-        "iphone",
-        "ipad",
-        "ipod",
-        "android",
-        "mobile"
-    ]
-
-    if any(
-        device in user_agent
-        for device in mobile_devices
-    ):
-        abort(403)
-
 
 # =========================================================
 # START
