@@ -1903,6 +1903,99 @@ async function updateArucoTargets() {
 
 
 /* =========================================================
+   MOTION STATUS
+========================================================= */
+
+async function updateMotionStatus() {
+
+    const status =
+        document.getElementById("motionStatus");
+
+    if (!status) {
+        return;
+    }
+
+    try {
+
+        const response =
+            await fetch(
+                "/api/taip/motion",
+                {
+                    cache: "no-store"
+                }
+            );
+
+        if (!response.ok) {
+            throw new Error(
+                `Motion API unavailable: ${response.status}`
+            );
+        }
+
+        const data =
+            await response.json();
+
+        console.log("Motion status:", data);
+
+        /*
+         * Accept several possible response formats
+         * from the TAIP motion subsystem.
+         */
+
+        const motion =
+            data.motion ??
+            data.moving ??
+            data.status;
+
+        if (
+            motion === true ||
+            motion === "true" ||
+            motion === "moving" ||
+            motion === "Moving"
+        ) {
+
+            status.textContent = "Moving";
+            status.style.color = "#2ba84a";
+
+        } else if (
+            motion === false ||
+            motion === "false" ||
+            motion === "stationary" ||
+            motion === "Stationary"
+        ) {
+
+            status.textContent = "Stationary";
+            status.style.color = "#cfe7d3";
+
+        } else {
+
+            /*
+             * If TAIP returns something such as
+             * "Active", "Idle", etc., display that.
+             */
+
+            status.textContent =
+                String(motion ?? "Active");
+
+            status.style.color = "#cfe7d3";
+        }
+
+    } catch (error) {
+
+        console.error(
+            "Motion API error:",
+            error
+        );
+
+        status.textContent =
+            "Offline";
+
+        status.style.color =
+            "#d64545";
+    }
+}
+
+
+/* =========================================================
    TARGET TABLE
 ========================================================= */
 
@@ -2595,6 +2688,7 @@ async function startDashboard() {
      */
 
     await updateArucoTargets();
+    await updateMotionStatus();
 
     /*
      * Load retained last-seen target detections.
@@ -2625,6 +2719,11 @@ async function startDashboard() {
 
         ARUCO_UPDATE_INTERVAL_MS
 
+    );
+
+    setInterval(
+    updateMotionStatus,
+    500
     );
 
     /*
