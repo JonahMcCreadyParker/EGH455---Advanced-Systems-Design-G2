@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Payload Mobile</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile.css') }}">
+</head>
+<body>
+
+    <header>
+        <div class="brand">Payload Mobile</div>
+        <div class="status" id="systemStatus">● Connecting...</div>
+    </header>
+
+    <nav class="tabs">
+        <a href="#camera">Camera</a>
+        <a href="#targets-card">Targets</a>
+        <a href="#readings-card">Readings</a>
+    </nav>
+
+    <main>
+
+        <section class="card" id="camera">
+            <h2>Live Camera</h2>
+            <img src="{{ url_for('video_feed') }}" alt="Live camera feed">
+        </section>
+
+        <section class="card" id="targets-card">
+            <h2>Detected Targets</h2>
+            <div id="targets">No targets detected yet</div>
+        </section>
+
+        <section class="card" id="readings-card">
+            <h2>Live Readings <span id="lastUpdate">Waiting...</span></h2>
+            <div class="readings">
+                <div class="reading"><span>Temperature (°C)</span><strong id="tempValue">--</strong></div>
+                <div class="reading"><span>Humidity (%)</span><strong id="humValue">--</strong></div>
+                <div class="reading"><span>Pressure (hPa)</span><strong id="pressureValue">--</strong></div>
+                <div class="reading"><span>Light</span><strong id="lightValue">--</strong></div>
+                <div class="reading"><span>Gas</span><strong id="gasValue">--</strong></div>
+            </div>
+        </section>
+
+    </main>
+
+    <script src="{{ url_for('static', filename='js/mobile.js') }}"></script>
+</body>
+</html>
