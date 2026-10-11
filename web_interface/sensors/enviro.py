@@ -25,6 +25,15 @@ HARDCODED_R0_OHMS = {
 
 CHANNELS = ("oxidising", "reducing", "nh3")
 
+# Approximate ppm = a * (Rs / R0) ** b for each channel. These are
+# community fits of the MICS-6814 datasheet curves, so treat the
+# results as estimates, not measurements.
+PPM_CURVES = {
+    "oxidising": (1 / 6.855, 1.007),
+    "reducing": (4.385, -1.179),
+    "nh3": (1 / 1.47, -1.67)
+}
+
 
 class EnviroSensors:
     """
@@ -154,6 +163,20 @@ class EnviroSensors:
             for name in CHANNELS
         }
 
+    def _ppm(self, ratios):
+
+        return {
+            name: (
+                None
+                if ratios[name] is None or ratios[name] <= 0
+                else round(
+                    PPM_CURVES[name][0] * ratios[name] ** PPM_CURVES[name][1],
+                    3
+                )
+            )
+            for name in CHANNELS
+        }
+
     def get_readings(self):
 
         # Read BME280
@@ -185,6 +208,7 @@ class EnviroSensors:
             status = "ok"
 
         ratios = self._ratios(ohms)
+        ppm = self._ppm(ratios)
 
         return {
             "temperature": round(temperature, 2),
@@ -199,6 +223,10 @@ class EnviroSensors:
             "gas_ratio_oxidising": ratios["oxidising"],
             "gas_ratio_reducing": ratios["reducing"],
             "gas_ratio_nh3": ratios["nh3"],
+
+            "gas_no2_ppm": ppm["oxidising"],
+            "gas_co_ppm": ppm["reducing"],
+            "gas_nh3_ppm": ppm["nh3"],
 
             "gas_status": status,
             "timestamp": time.time()

@@ -53,6 +53,19 @@ const timestamps = [];
 const logs = [];
 
 
+/* Gas views show the estimated ppm fields instead of raw resistance. */
+
+const GAS_PPM_KEYS = {
+    gas: "gas_no2_ppm",
+    gas_reducing: "gas_co_ppm",
+    gas_nh3: "gas_nh3_ppm"
+}
+
+function sourceKey(key) {
+    return GAS_PPM_KEYS[key] || key
+}
+
+
 /* =========================================================
    SENSOR CONFIGURATION
 ========================================================= */
@@ -62,29 +75,29 @@ const sensorConfig = {
     gas: {
 
         title:
-            "Oxidising Gas Resistance",
+            "NO2 (oxidising)",
 
         unit:
-            "kΩ",
+            "ppm",
 
         min:
             0,
 
         max:
-            100
+            10
 
     },
 
 
     gas_reducing: {
-        title: "Reducing Gas Resistance",
-        unit: "kΩ"
+        title: "CO (reducing)",
+        unit: "ppm"
     },
 
 
     gas_nh3: {
-        title: "NH3 Gas Resistance",
-        unit: "kΩ"
+        title: "NH3",
+        unit: "ppm"
     },
 
 
@@ -905,22 +918,28 @@ function setText(id, text) {
     }
 }
 
+function ppmText(ppm) {
+    return ppm === null || ppm === undefined
+        ? "--"
+        : Number(ppm).toFixed(2)
+}
+
 function updateGasChannels(data) {
 
-    setGaugeText("gasReducingValue", data.gas_reducing, 0)
-    setGaugeText("gasNh3Value", data.gas_nh3, 0)
+    setGaugeText("gasReducingValue", data.gas_co_ppm, 2)
+    setGaugeText("gasNh3Value", data.gas_nh3_ppm, 2)
 
     const reducingFill = document.getElementById("gasReducingFill")
     const nh3Fill = document.getElementById("gasNh3Fill")
 
     if (reducingFill) {
         reducingFill.style.height =
-            clamp(data.gas_reducing / 1000 * 100, 0, 100) + "%"
+            clamp(data.gas_co_ppm / 1000 * 100, 0, 100) + "%"
     }
 
     if (nh3Fill) {
         nh3Fill.style.height =
-            clamp(data.gas_nh3 / 1000 * 100, 0, 100) + "%"
+            clamp(data.gas_nh3_ppm / 300 * 100, 0, 100) + "%"
     }
 
 }
@@ -1017,9 +1036,7 @@ function updateGauges(
         )
         .textContent =
 
-        Number(
-            data.gas
-        ).toFixed(0);
+        ppmText(data.gas_no2_ppm);
 
 
     document
@@ -1079,8 +1096,8 @@ function updateGauges(
 
         clamp(
 
-            data.gas /
-            100 *
+            data.gas_no2_ppm /
+            10 *
             100,
 
             0,
@@ -1242,9 +1259,9 @@ function storeReading(
 
     Object.keys(history).forEach(key => {
         history[key].push(
-            data[key] === null || data[key] === undefined
+            data[sourceKey(key)] === null || data[sourceKey(key)] === undefined
                 ? null
-                : Number(data[key])
+                : Number(data[sourceKey(key)])
         )
     })
 
@@ -1312,7 +1329,7 @@ function addSensorLog(
 
         `P=${Number(data.pressure).toFixed(1)} hPa | ` +
 
-        `Gas=${Number(data.gas).toFixed(0)} | ` +
+        `NO2=${ppmText(data.gas_no2_ppm)} ppm | ` +
 
         `Light=${Number(data.light).toFixed(0)}`;
 
@@ -1498,9 +1515,9 @@ async function loadSensorHistory() {
 
                 Object.keys(history).forEach(key => {
                     history[key].push(
-                        reading[key] === null || reading[key] === undefined
+                        reading[sourceKey(key)] === null || reading[sourceKey(key)] === undefined
                             ? null
-                            : Number(reading[key])
+                            : Number(reading[sourceKey(key)])
                     )
                 })
 
@@ -2564,7 +2581,9 @@ function renderHistoricalChart(readings) {
         ["Humidity (%)","humidity"],
         ["Pressure (hPa)","pressure"],
         ["Light","light"],
-        ["Gas (kΩ)","gas"]
+        ["NO2 (ppm)","gas_no2_ppm"],
+        ["CO (ppm)","gas_co_ppm"],
+        ["NH3 (ppm)","gas_nh3_ppm"]
     ].map(([label,key]) => ({
         label,
         data: readings.map(r => r[key]),
@@ -2624,7 +2643,7 @@ async function updateHistoricalSensorForPlayback() {
         document.getElementById("historicalPressure").textContent = historicalValue(r.pressure);
         document.getElementById("historicalHumidity").textContent = historicalValue(r.humidity);
         document.getElementById("historicalLight").textContent = historicalValue(r.light);
-        document.getElementById("historicalGas").textContent = historicalValue(r.gas);
+        document.getElementById("historicalGas").textContent = historicalValue(r.gas_no2_ppm);
         document.getElementById("historicalSensorTimestamp").textContent =
             `Reading ${historicalClock(r.timestamp)}`;
     } catch (error) {

@@ -10,6 +10,9 @@ GAS_EXTRA_COLUMNS = {
     "gas_ratio_oxidising": "REAL",
     "gas_ratio_reducing": "REAL",
     "gas_ratio_nh3": "REAL",
+    "gas_no2_ppm": "REAL",
+    "gas_co_ppm": "REAL",
+    "gas_nh3_ppm": "REAL",
     "gas_status": "TEXT"
 }
 
@@ -67,40 +70,27 @@ def initialise_database():
 
 def save_reading(data):
 
+    columns = [
+        "timestamp",
+        "temperature",
+        "pressure",
+        "humidity",
+        "light",
+        "gas"
+    ] + list(GAS_EXTRA_COLUMNS)
+
+    values = [data[name] for name in columns[:6]] + [
+        data.get(name) for name in GAS_EXTRA_COLUMNS
+    ]
+
+    placeholders = ", ".join("?" for _ in columns)
+
     with get_connection() as connection:
 
         connection.execute(
-            """
-            INSERT INTO sensor_readings (
-                timestamp,
-                temperature,
-                pressure,
-                humidity,
-                light,
-                gas,
-                gas_reducing,
-                gas_nh3,
-                gas_ratio_oxidising,
-                gas_ratio_reducing,
-                gas_ratio_nh3,
-                gas_status
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                data["timestamp"],
-                data["temperature"],
-                data["pressure"],
-                data["humidity"],
-                data["light"],
-                data["gas"],
-                data.get("gas_reducing"),
-                data.get("gas_nh3"),
-                data.get("gas_ratio_oxidising"),
-                data.get("gas_ratio_reducing"),
-                data.get("gas_ratio_nh3"),
-                data.get("gas_status")
-            )
+            f"INSERT INTO sensor_readings ({', '.join(columns)}) "
+            f"VALUES ({placeholders})",
+            values
         )
 
         connection.commit()

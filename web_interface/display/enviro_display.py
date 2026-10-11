@@ -60,14 +60,22 @@ class EnviroDisplay:
             "pressure": "hPa",
             "humidity": "%",
             "light": "Lux",
-            "gas": "kO",
-            "gas_reducing": "kO",
-            "gas_nh3": "kO"
+            "gas": "ppm",
+            "gas_reducing": "ppm",
+            "gas_nh3": "ppm"
         }
 
         self.labels = {
-            "gas_reducing": "red",
+            "gas": "no2",
+            "gas_reducing": "co",
             "gas_nh3": "nh3"
+        }
+
+        # Gas views show the estimated ppm fields.
+        self.source_keys = {
+            "gas": "gas_no2_ppm",
+            "gas_reducing": "gas_co_ppm",
+            "gas_nh3": "gas_nh3_ppm"
         }
 
         # Position of graph below text.
@@ -135,11 +143,13 @@ class EnviroDisplay:
 
         for sensor in self.sensor_data:
 
-            if sensor not in data:
+            key = self.source_keys.get(sensor, sensor)
+
+            if key not in data:
                 continue
 
             try:
-                value = float(data[sensor])
+                value = float(data[key])
             except (TypeError, ValueError):
                 continue
 

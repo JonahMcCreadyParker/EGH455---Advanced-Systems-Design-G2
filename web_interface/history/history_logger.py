@@ -2,7 +2,7 @@ import sqlite3
 import os
 from datetime import datetime
 
-from sensors.database import add_missing_columns
+from sensors.database import GAS_EXTRA_COLUMNS, add_missing_columns
 
 
 BASE_DIR = os.path.dirname(
@@ -60,47 +60,29 @@ def log_sensor_data(sensor_data):
         timespec="seconds"
     )
 
+    columns = [
+        "timestamp",
+        "temperature",
+        "pressure",
+        "humidity",
+        "light",
+        "gas",
+        "proximity"
+    ] + list(GAS_EXTRA_COLUMNS)
+
+    values = [timestamp] + [sensor_data.get(name) for name in columns[1:]]
+    placeholders = ", ".join("?" for _ in columns)
+
     connection = get_connection()
-    cursor = connection.cursor()
-
-    cursor.execute(
-        """
-        INSERT INTO sensor_history (
-            timestamp,
-            temperature,
-            pressure,
-            humidity,
-            light,
-            gas,
-            proximity,
-            gas_reducing,
-            gas_nh3,
-            gas_ratio_oxidising,
-            gas_ratio_reducing,
-            gas_ratio_nh3,
-            gas_status
+    try:
+        connection.execute(
+            f"INSERT INTO sensor_history ({', '.join(columns)}) "
+            f"VALUES ({placeholders})",
+            values
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            timestamp,
-            sensor_data.get("temperature"),
-            sensor_data.get("pressure"),
-            sensor_data.get("humidity"),
-            sensor_data.get("light"),
-            sensor_data.get("gas"),
-            sensor_data.get("proximity"),
-            sensor_data.get("gas_reducing"),
-            sensor_data.get("gas_nh3"),
-            sensor_data.get("gas_ratio_oxidising"),
-            sensor_data.get("gas_ratio_reducing"),
-            sensor_data.get("gas_ratio_nh3"),
-            sensor_data.get("gas_status")
-        )
-    )
-
-    connection.commit()
-    connection.close()
+        connection.commit()
+    finally:
+        connection.close()
 
 
 def get_recent_sensor_data(limit=100):
