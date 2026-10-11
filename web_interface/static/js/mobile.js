@@ -76,6 +76,8 @@ function targetCard(target) {
         </div></div>`;
 }
 
+let lastTargetState = "";
+
 async function updateTargets() {
     const container = document.getElementById("targets");
 
@@ -83,6 +85,9 @@ async function updateTargets() {
         const response = await fetch("/api/targets", { cache: "no-store" });
         if (!response.ok) throw new Error("HTTP " + response.status);
         const targets = await response.json();
+        const state = JSON.stringify(targets);
+        if (state === lastTargetState) return;
+        lastTargetState = state;        
 
         container.innerHTML = targets.length
             ? targets.map(targetCard).join("")
