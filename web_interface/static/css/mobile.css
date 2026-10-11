@@ -109,8 +109,6 @@ main {
     border-radius: 8px;
     background: #111;
     margin: 6px 0;
-    max-height: 180px;
-    object-fit: contain;
 }
 .target-info { font-size: 13px; line-height: 1.6; }
 
