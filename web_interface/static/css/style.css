@@ -980,7 +980,7 @@ main {
 
     grid-template-columns:
         repeat(
-            5,
+            7,
             minmax(90px, 1fr)
         );
 
@@ -1078,7 +1078,7 @@ main {
 
         grid-template-columns:
             repeat(
-                3,
+                4,
                 1fr
             );
 

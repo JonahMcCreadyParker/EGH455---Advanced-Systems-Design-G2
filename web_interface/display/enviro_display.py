@@ -44,7 +44,9 @@ class EnviroDisplay:
             "pressure": 0.0,
             "humidity": 0.0,
             "light": 0.0,
-            "gas": 0.0
+            "gas": 0.0,
+            "gas_reducing": 0.0,
+            "gas_nh3": 0.0
         }
 
         # Keep a full LCD-width history just like combined.py.
@@ -58,7 +60,14 @@ class EnviroDisplay:
             "pressure": "hPa",
             "humidity": "%",
             "light": "Lux",
-            "gas": "kO"
+            "gas": "kO",
+            "gas_reducing": "kO",
+            "gas_nh3": "kO"
+        }
+
+        self.labels = {
+            "gas_reducing": "red",
+            "gas_nh3": "nh3"
         }
 
         # Position of graph below text.
@@ -237,7 +246,7 @@ class EnviroDisplay:
         # ----------------------------------------------------------
 
         message = (
-            f"{variable[:4]}: "
+            f"{self.labels.get(variable, variable[:4])}: "
             f"{value:.1f} {unit}"
         )
 

@@ -7,7 +7,7 @@ from sensors.enviro import EnviroSensors
 from display.enviro_display import EnviroDisplay
 
 from sensors.database import (
-    initialise_database,
+    initialise_database as initialise_sensor_database,
     save_reading,
     get_latest_reading,
     get_history
@@ -24,7 +24,7 @@ from collections import deque
 from statistics import median
 
 from history.history_logger import (
-    initialise_database,
+    initialise_database as initialise_history_database,
     log_sensor_data,
     get_recent_sensor_data,
     get_sensor_history_between,
@@ -300,7 +300,8 @@ display = EnviroDisplay()
 # DATABASE
 # =========================================================
 
-initialise_database()
+initialise_sensor_database()
+initialise_history_database()
 
 
 # =========================================================
@@ -360,12 +361,6 @@ def sensor_task():
                 for r in recent_readings
             )
 
-            gas_median = median(
-                r["gas"]
-                for r in recent_readings
-            )
-
-
             # =============================================
             # DETECT TRANSIENT
             # =============================================
@@ -390,13 +385,6 @@ def sensor_task():
                     reading["pressure"]
                     - pressure_median
                 ) > 10.0
-
-                or
-
-                abs(
-                    reading["gas"]
-                    - gas_median
-                ) > 20.0
 
             )
 
@@ -497,7 +485,29 @@ def sensor_history():
 
 
 # =========================================================
-# ARUCO API 
+# SENSOR API - GAS CALIBRATION
+# =========================================================
+
+@app.route("/api/sensors/calibrate", methods=["POST"])
+def calibrate_gas():
+
+    started, message = sensors.start_calibration(
+        seconds=60
+    )
+
+    if not started:
+
+        return jsonify({
+            "error": message
+        }), 409
+
+    return jsonify({
+        "message": message
+    })
+
+
+# =========================================================
+# ARUCO API
 # =========================================================
 
 @app.route("/api/aruco")
@@ -709,7 +719,9 @@ def set_display(view):
         "humidity",
         "light",
         "logs",
-        "gas"
+        "gas",
+        "gas_reducing",
+        "gas_nh3"
     ]
 
     if view not in valid_views:
@@ -905,7 +917,8 @@ def block_mobile_devices():
 # =========================================================
 
 if __name__ == "__main__":
-    initialise_database()
+    initialise_sensor_database()
+    initialise_history_database()
     start_video_recorder()
 
     app.run(

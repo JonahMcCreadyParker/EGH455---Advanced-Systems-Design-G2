@@ -226,6 +226,22 @@
 
             <button
                 class="tab"
+                data-view="gas_reducing"
+            >
+                Reducing gas
+            </button>
+
+
+            <button
+                class="tab"
+                data-view="gas_nh3"
+            >
+                NH3
+            </button>
+
+
+            <button
+                class="tab"
                 data-view="temperature"
             >
                 Temperature
@@ -480,6 +496,7 @@
                 </span>
 
 
+
             </div>
 
 
@@ -513,8 +530,87 @@
                     </div>
 
 
-                    <div class="unit">
-                        Gas
+                    <div
+                        class="unit"
+                        id="gasUnit"
+                    >
+                        Oxidising (kΩ)
+                    </div>
+
+
+                </div>
+
+
+
+                <!-- =========================================
+                     REDUCING GAS
+                ========================================== -->
+
+                <div class="gauge">
+
+
+                    <div class="meter">
+
+                        <div
+                            class="fill"
+                            id="gasReducingFill"
+                        >
+                        </div>
+
+                    </div>
+
+
+                    <div
+                        class="value"
+                        id="gasReducingValue"
+                    >
+                        --
+                    </div>
+
+
+                    <div
+                        class="unit"
+                        id="gasReducingUnit"
+                    >
+                        Reducing (kΩ)
+                    </div>
+
+
+                </div>
+
+
+
+                <!-- =========================================
+                     NH3
+                ========================================== -->
+
+                <div class="gauge">
+
+
+                    <div class="meter">
+
+                        <div
+                            class="fill"
+                            id="gasNh3Fill"
+                        >
+                        </div>
+
+                    </div>
+
+
+                    <div
+                        class="value"
+                        id="gasNh3Value"
+                    >
+                        --
+                    </div>
+
+
+                    <div
+                        class="unit"
+                        id="gasNh3Unit"
+                    >
+                        NH3 (kΩ)
                     </div>
 
 

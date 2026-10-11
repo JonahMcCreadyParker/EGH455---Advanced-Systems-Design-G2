@@ -4,11 +4,36 @@ from pathlib import Path
 
 DB_PATH = Path(__file__).resolve().parent.parent / "sensor_data.db"
 
+GAS_EXTRA_COLUMNS = {
+    "gas_reducing": "REAL",
+    "gas_nh3": "REAL",
+    "gas_ratio_oxidising": "REAL",
+    "gas_ratio_reducing": "REAL",
+    "gas_ratio_nh3": "REAL",
+    "gas_status": "TEXT"
+}
+
 
 def get_connection():
     connection = sqlite3.connect(DB_PATH)
     connection.row_factory = sqlite3.Row
     return connection
+
+
+def add_missing_columns(connection, table):
+
+    existing = {
+        row[1]
+        for row in connection.execute(f"PRAGMA table_info({table})")
+    }
+
+    for name, column_type in GAS_EXTRA_COLUMNS.items():
+
+        if name not in existing:
+
+            connection.execute(
+                f"ALTER TABLE {table} ADD COLUMN {name} {column_type}"
+            )
 
 
 def initialise_database():
@@ -35,6 +60,8 @@ def initialise_database():
             )
         """)
 
+        add_missing_columns(connection, "sensor_readings")
+
         connection.commit()
 
 
@@ -50,9 +77,15 @@ def save_reading(data):
                 pressure,
                 humidity,
                 light,
-                gas
+                gas,
+                gas_reducing,
+                gas_nh3,
+                gas_ratio_oxidising,
+                gas_ratio_reducing,
+                gas_ratio_nh3,
+                gas_status
             )
-            VALUES (?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 data["timestamp"],
@@ -60,7 +93,13 @@ def save_reading(data):
                 data["pressure"],
                 data["humidity"],
                 data["light"],
-                data["gas"]
+                data["gas"],
+                data.get("gas_reducing"),
+                data.get("gas_nh3"),
+                data.get("gas_ratio_oxidising"),
+                data.get("gas_ratio_reducing"),
+                data.get("gas_ratio_nh3"),
+                data.get("gas_status")
             )
         )
 
