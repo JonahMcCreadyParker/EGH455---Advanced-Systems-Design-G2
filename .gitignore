@@ -35,4 +35,4 @@ web_interface/static/target_captures/*
 
 # Historical Databases
 web_interface/history/historical.db
-web_interface/history/video/
+# web_interface/history/video/
